@@ -3,6 +3,7 @@ import { h, HttpError, rateLimit } from '../security.js'
 import { getThumb, saveThumb } from '../documents.js'
 import { compileTypst, BUSY } from '../compiler.js'
 import { readDocument } from '../hocuspocus.js'
+import { normaliseStyle } from '../citationStyles.js'
 import { byUser, access, MAX_CONTENT } from './common.js'
 
 /** Typst output: the live PDF preview and the first-page thumbnails shown in the file manager. */
@@ -14,7 +15,7 @@ router.post('/docs/:id/compile', rateLimit('compile', 90, 60_000, byUser), h(asy
   const { content, citationStyle, useLibrary } = req.body as { content?: unknown; citationStyle?: unknown; useLibrary?: unknown }
   if (typeof content !== 'string') throw new HttpError(400, 'content required')
   if (content.length > MAX_CONTENT) throw new HttpError(413, 'Document is too large to compile')
-  const result = await compileTypst({ docId: doc.id, content, citationStyle: citationStyle === 'numbered' ? 'numbered' : 'author-date', useLibrary: useLibrary !== false })
+  const result = await compileTypst({ docId: doc.id, content, citationStyle: normaliseStyle(citationStyle), useLibrary: useLibrary !== false })
   if (!result.ok) { res.status(422).json({ error: result.error }); return }
   res.type('application/pdf').send(result.data)
 }))

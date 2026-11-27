@@ -8,6 +8,7 @@ import { buildMonacoTheme } from '../lib/tokenColors'
 import { useTheme } from '../lib/theme'
 import { filterCommands, type SlashCommand } from '../lib/slashCommands'
 import { SlashCommandPalette } from './SlashCommandPalette'
+import { ASSET_DRAG_TYPE, imageMarkup } from '../lib/assetDrag'
 import type { Comment, Change } from '../hooks/useCollab'
 import { loadSpellChecker, findSpellIssues, registerSpellCodeActions, updateSpellController, type SpellChecker, type SpellIssue } from '../lib/spellcheck'
 
@@ -337,6 +338,65 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
   }, [])
 
   useEffect(() => () => { if (spellTimerRef.current) clearTimeout(spellTimerRef.current) }, [])
+
+  // Images dragged from the Files tab: insert #image(...) where they are dropped.
+  // Handled in the capture phase so Monaco's own drop handling never sees these drags.
+  // While dragging, the editor's caret follows the pointer; it is put back if the drag leaves.
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    let saved: monaco.Selection | null = null
+    const isAsset = (e: DragEvent) => !!e.dataTransfer?.types.includes(ASSET_DRAG_TYPE)
+    const target = (e: DragEvent) => editorRef.current?.getTargetAtClientPoint(e.clientX, e.clientY)?.position ?? null
+    const editable = () => {
+      const ed = editorRef.current
+      return ed && !ed.getOption(monaco.editor.EditorOption.readOnly) ? ed : null
+    }
+    const end = () => { saved = null; el.classList.remove('editor-drop-target') }
+    const over = (e: DragEvent) => {
+      if (!isAsset(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      const ed = editable()
+      if (!ed) { e.dataTransfer!.dropEffect = 'none'; return }
+      e.dataTransfer!.dropEffect = 'copy'
+      if (!saved) { saved = ed.getSelection(); el.classList.add('editor-drop-target') }
+      const pos = target(e)
+      if (pos) { ed.setPosition(pos); if (!ed.hasTextFocus()) ed.focus() }
+    }
+    const leave = (e: DragEvent) => {
+      if (!isAsset(e) || !saved) return
+      // relatedTarget is unreliable during drags; check whether the pointer actually left the editor.
+      const r = el.getBoundingClientRect()
+      if (e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom) return
+      editorRef.current?.setSelection(saved)
+      end()
+    }
+    const drop = (e: DragEvent) => {
+      if (!isAsset(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      end()
+      const ed = editable()
+      const name = e.dataTransfer!.getData(ASSET_DRAG_TYPE)
+      const pos = target(e) ?? ed?.getPosition()
+      if (!ed || !name || !pos) return
+      const text = imageMarkup(name)
+      ed.pushUndoStop()
+      ed.executeEdits('drop-asset', [{ range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column), text, forceMoveMarkers: true }])
+      ed.pushUndoStop()
+      ed.setPosition({ lineNumber: pos.lineNumber, column: pos.column + text.length })
+      ed.focus()
+    }
+    el.addEventListener('dragover', over, true)
+    el.addEventListener('dragleave', leave, true)
+    el.addEventListener('drop', drop, true)
+    return () => {
+      el.removeEventListener('dragover', over, true)
+      el.removeEventListener('dragleave', leave, true)
+      el.removeEventListener('drop', drop, true)
+    }
+  }, [])
 
   return (
     <div

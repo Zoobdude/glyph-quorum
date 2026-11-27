@@ -45,7 +45,7 @@ export function References() {
       </div>
       <p className="hint" style={{ marginBottom: 16, maxWidth: 760 }}>
         References you keep here work in every document. Type <code>@key</code> for “Smith (2020)” or <code>[@key]</code> for “(Smith, 2020)”
-        and the bibliography is added automatically — there is nothing to upload. Each document can turn this off in its Files tab.
+        and the bibliography is added automatically — there is nothing to upload. Each document can turn this off, and pick its citation style, in the editor’s Refs tab.
       </p>
 
       {!refs ? <div className="spinner" /> : refs.length === 0 ? (

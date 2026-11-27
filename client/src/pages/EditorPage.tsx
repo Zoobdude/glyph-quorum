@@ -227,6 +227,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
           useLibrary={collab.useLibrary}
           onUseLibraryChange={collab.setUseLibrary}
           onCite={() => setDialog('cite')}
+          content={content}
         />
       </div>
 

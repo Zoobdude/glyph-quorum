@@ -30,7 +30,7 @@ Google-Docs-style collaborative editing for [Typst](https://typst.app). Sign in,
 - **Live preview** — compiles on the server as you type; only the pages on screen are re-rendered, with no flicker
 - **Files** — upload images and `.bib` files per document, with thumbnails; click an image to insert it
 - **Reference library** — a personal, document-independent library. Add references by hand, from a DOI, or by importing a `.bib` file, then cite them from any document with `@key` or `[@key]`; the bibliography is generated automatically with nothing to upload. Optional per document
-- **Citations** — author–date or numbered styles; a document's own `.bib` files still work and take priority
+- **Citations** — any of Typst's built-in bibliography styles (Harvard by default), chosen per document in the Refs tab; a document's own `.bib` files still work and take priority
 - **Dark mode** — light, dark, or follow the system setting
 - **Slash commands** — type `/` for headings, lists, tables, images, math, code blocks and more
 - **Export** — download the `.typ` source or the PDF

@@ -6,8 +6,8 @@ import { cpus } from 'os'
 import { ASSETS_DIR, ID_RE } from './db.js'
 import { formatBibtex } from './bibtex.js'
 import { resolveCitations, libraryVersion, onLibraryChange } from './references.js'
-
-export type CitationStyle = 'numbered' | 'author-date'
+import { DEFAULT_CITATION_STYLE, normaliseStyle, type CitationStyle } from './citationStyles.js'
+export type { CitationStyle }
 
 function findTypstBin(): string {
   try {
@@ -137,7 +137,7 @@ function buildSource(content: string, docId: string, citationStyle: CitationStyl
     // governed by the document's citation style setting, and Typst rejects duplicates.
     .replace(/^\s*#bibliography\([^)]*\)\s*$/gm, '')
   if (source.includes('#cite(')) {
-    const styleName = citationStyle === 'numbered' ? 'ieee' : 'apa'
+    const styleName = normaliseStyle(citationStyle)
     // Asset filenames are restricted to a safe character set on upload, so they can be quoted verbatim.
     const sources = bibFiles.map(f => `"${f}"`)
     if (libraryBib) sources.push(`bytes(${typstString(libraryBib)})`)
@@ -193,7 +193,7 @@ const cache = new Map<string, { key: string; result: CompileResult }>()
 const CACHE_DOCS = 48
 onLibraryChange(() => cache.clear())
 
-export function compileTypst({ docId, content, citationStyle = 'author-date', format = 'pdf', useLibrary = true }: CompileRequest): Promise<CompileResult> {
+export function compileTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, format = 'pdf', useLibrary = true }: CompileRequest): Promise<CompileResult> {
   const key = createHash('sha1')
     .update(`${docId}\0${format}\0${citationStyle}\0${assetVersions.get(docId) ?? 0}\0${useLibrary ? libraryVersion() : 'off'}\0`)
     .update(content)

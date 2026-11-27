@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { apiBytes, ApiError } from '../lib/api'
-import type { CitationStyle } from './useCollab'
+import { DEFAULT_CITATION_STYLE, type CitationStyle } from '../lib/citationStyles'
 
 const DEBOUNCE_MS = 350
 
@@ -9,7 +9,7 @@ const DEBOUNCE_MS = 350
  * At most one request is in flight; edits made meanwhile are coalesced into a
  * single follow-up compile, so the preview is never more than one compile behind.
  */
-export function useCompiler(content: string, docId: string, citationStyle: CitationStyle = 'author-date', useLibrary = true, enabled = true) {
+export function useCompiler(content: string, docId: string, citationStyle: CitationStyle = DEFAULT_CITATION_STYLE, useLibrary = true, enabled = true) {
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [isCompiling, setIsCompiling] = useState(false)

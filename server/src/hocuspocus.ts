@@ -2,6 +2,7 @@ import { Server } from '@hocuspocus/server'
 import * as Y from 'yjs'
 import type { User } from './auth.js'
 import { ID_RE } from './db.js'
+import { normaliseStyle } from './citationStyles.js'
 import { getAccess, loadState, saveState, snapshotVersion, renameDocument, cleanTitle, type Role } from './documents.js'
 
 interface ConnectionContext { user?: User; role?: Role }
@@ -41,7 +42,7 @@ export const hocuspocus = Server.configure({
 })
 
 /** Current text and settings of a document, whether or not anyone has it open. */
-export function readDocument(docId: string): { content: string; citationStyle: 'numbered' | 'author-date'; useLibrary: boolean; state: Uint8Array | null } {
+export function readDocument(docId: string): { content: string; citationStyle: string; useLibrary: boolean; state: Uint8Array | null } {
   const live = hocuspocus.documents.get(docId)
   const ydoc = live ?? new Y.Doc()
   let state: Uint8Array | null = null
@@ -52,7 +53,7 @@ export function readDocument(docId: string): { content: string; citationStyle: '
   }
   const result = {
     content: ydoc.getText('content').toString(),
-    citationStyle: ydoc.getMap('settings').get('citationStyle') === 'numbered' ? 'numbered' as const : 'author-date' as const,
+    citationStyle: normaliseStyle(ydoc.getMap('settings').get('citationStyle')),
     useLibrary: ydoc.getMap('settings').get('useLibrary') !== false,
     state,
   }
