@@ -1,12 +1,12 @@
-<img src="client/public/logo.svg" width="72" alt="Ligature logo">
+<img src="client/public/logo.svg" width="72" alt="Folio logo">
 
-# Ligature
+# Folio
 
 Google-Docs-style collaborative editing for [Typst](https://typst.app). Sign in, create documents, share them with people or by link, and write together with a live PDF preview — all in the browser, on your own server.
 
-*(Formerly Glyph Quorum. The repository, package and container image names are unchanged.)*
+*(Formerly Ligature, and before that Glyph Quorum. The repository, package and container image names are unchanged.)*
 
-![The Ligature editor](screenshot.png)
+![The Folio editor](screenshot.png)
 
 ![The file manager](docs/files.png)
 
@@ -39,9 +39,10 @@ Google-Docs-style collaborative editing for [Typst](https://typst.app). Sign in,
 
 A new server shows a setup wizard instead of the sign-in page:
 
-1. **Setup code** — printed in the server log when it starts (`docker compose logs`), so only someone who controls the server can claim it. Set `SETUP_TOKEN` to choose the code yourself.
-2. **Administrator** — the first account, with full access to the admin centre.
-3. **Server settings** — a name for the server and who can sign up: *invite only* (recommended), *anyone*, or *closed*.
+1. **Administrator** — the first account, with full access to the admin centre.
+2. **Server settings** — a name for the server and who can sign up: *invite only* (recommended), *anyone*, or *closed*.
+
+**Complete setup before exposing a new server to others.** Until the first account exists, anyone who can reach the server can create it and become its administrator.
 
 Everything can be changed afterwards under **Admin centre** in the account menu.
 
@@ -82,7 +83,6 @@ Run it behind HTTPS (a reverse proxy or tunnel) for anything beyond local use. L
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `3000` | Port the server listens on |
-| `SETUP_TOKEN` | *(random, printed to the log)* | Setup code required by the first-run wizard |
 | `ALLOW_REGISTRATION` | `true` | Only sets the wizard-less default (`false` = invite only). Use **Admin centre → Settings** instead |
 | `DATA_DIR` | `./data` (in `server/`) | Where the database and uploaded files are stored — back this up |
 | `TRUST_PROXY` | `loopback, linklocal, uniquelocal` | Which proxies may set `X-Forwarded-*` ([Express syntax](https://expressjs.com/en/guide/behind-proxies.html)) |

@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, thumbUrl, timeAgo, type DocMeta, type DocView } from '../lib/api'
 import { Link, useNavigate } from 'react-router-dom'
 import { TEMPLATES } from '../lib/templates'
-import { APP_NAME, LOGO_URL } from '../lib/brand'
+import { APP_NAME } from '../lib/brand'
+import { Logo } from '../components/Logo'
 import { AccountMenu, useUser } from '../auth'
 import { Confirm, Icon, Menu, MenuItem, Prompt, toast, toastError, type IconName } from '../components/ui'
 import { ShareDialog } from '../components/ShareDialog'
@@ -122,7 +123,7 @@ export function Dashboard() {
   return (
     <div className="dash">
       <header className="dash-top">
-        <Link to="/" className="brand"><img src={LOGO_URL} alt="" /><b>{APP_NAME}</b></Link>
+        <Link to="/" className="brand"><Logo /><b>{APP_NAME}</b></Link>
         <div className="dash-search">
           <Icon name="search" />
           <input className="input" type="search" placeholder="Search documents" aria-label="Search documents" value={query} onChange={e => setQuery(e.target.value)} />

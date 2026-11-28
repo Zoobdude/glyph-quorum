@@ -6,7 +6,6 @@ import { existsSync } from 'fs'
 import { hocuspocus } from './hocuspocus.js'
 import { api } from './routes/index.js'
 import { userFromRequest, trackSocket } from './auth.js'
-import { announceSetup } from './settings.js'
 import { securityHeaders, requireSameOrigin, isSameOrigin, HttpError, allow } from './security.js'
 import { db } from './db.js'
 
@@ -67,10 +66,9 @@ httpServer.on('upgrade', (request, socket, head) => {
 })
 
 httpServer.listen(PORT, () => {
-  console.log(`\n  Ligature server running`)
+  console.log(`\n  Folio server running`)
   console.log(`  ➜  HTTP  http://localhost:${PORT}`)
   console.log(`  ➜  WS    ws://localhost:${PORT}/ws\n`)
-  announceSetup()
 })
 
 // Flush open documents to disk before exiting.

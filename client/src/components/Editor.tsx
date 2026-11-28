@@ -43,9 +43,11 @@ interface Props {
   dictionary: string[]
   onAddToDictionary: (word: string) => void
   readOnly?: boolean
+  /** An image was pasted into the editor; the editor's selection at that moment is where it belongs. */
+  onPasteImage?: (file: File) => void
 }
 
-export function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false }: Props) {
+export function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false, onPasteImage }: Props) {
   const editorRef      = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const themeName      = useTheme().theme === 'dark' ? 'quorum-typst-dark' : 'quorum-typst'
   const themeNameRef   = useRef(themeName)
@@ -338,6 +340,26 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
   }, [])
 
   useEffect(() => () => { if (spellTimerRef.current) clearTimeout(spellTimerRef.current) }, [])
+
+  // Pasted images (screenshots, copied pictures): hand them to the page to name and upload.
+  // Capture phase, so Monaco never sees the paste and inserts nothing itself.
+  const onPasteImageRef = useRef(onPasteImage)
+  onPasteImageRef.current = onPasteImage
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const paste = (e: ClipboardEvent) => {
+      const ed = editorRef.current
+      if (!onPasteImageRef.current || !ed || ed.getOption(monaco.editor.EditorOption.readOnly)) return
+      const file = Array.from(e.clipboardData?.files ?? []).find(f => /^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(f.type))
+      if (!file) return
+      e.preventDefault()
+      e.stopPropagation()
+      onPasteImageRef.current(file)
+    }
+    el.addEventListener('paste', paste, true)
+    return () => el.removeEventListener('paste', paste, true)
+  }, [])
 
   // Images dragged from the Files tab: insert #image(...) where they are dropped.
   // Handled in the capture phase so Monaco's own drop handling never sees these drags.

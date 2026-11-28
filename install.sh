@@ -14,7 +14,7 @@ ok()    { printf "  \033[32m✓\033[0m  %s\n" "$*"; }
 err()   { printf "  \033[31m✗\033[0m  %s\n" "$*"; exit 1; }
 
 bold ""
-bold "  Glyph Quorum — installer"
+bold "  Folio — installer"
 bold ""
 
 # ── Node.js ──────────────────────────────────────────────────────────────────
@@ -73,7 +73,7 @@ ok "Build complete"
 
 # ── Start ─────────────────────────────────────────────────────────────────────
 bold ""
-bold "  Starting Glyph Quorum on port $PORT..."
+bold "  Starting Folio on port $PORT..."
 bold ""
 info "Open http://localhost:$PORT in your browser"
 info "Press Ctrl+C to stop"

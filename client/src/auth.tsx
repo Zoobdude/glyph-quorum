@@ -2,7 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { api, UNAUTHORIZED_EVENT, type RegistrationMode, type User } from './lib/api'
 import { setThemeChoice, useTheme, type ThemeChoice } from './lib/theme'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { APP_NAME, APP_TAGLINE, LOGO_URL } from './lib/brand'
+import { APP_NAME, APP_TAGLINE } from './lib/brand'
+import { Logo } from './components/Logo'
 import { Avatar, Icon, MenuButton, MenuItem, Modal, toast, toastError } from './components/ui'
 
 interface ServerInfo {
@@ -95,7 +96,7 @@ export function AuthPage({ mode }: { mode: 'login' | 'signup' }) {
   return (
     <div className="auth-page">
       <form className="auth-card" onSubmit={submit}>
-        <div className="brand"><img src={LOGO_URL} alt="" /><b>{APP_NAME}</b></div>
+        <div className="brand"><Logo /><b>{APP_NAME}</b></div>
         <h1>{signup ? 'Create your account' : 'Welcome back'}</h1>
         <p className="sub">
           {sharedLink ? 'Sign in to open this document.'

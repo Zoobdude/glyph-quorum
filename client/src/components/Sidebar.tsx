@@ -2,12 +2,13 @@ import React, { useState, useRef, useEffect } from 'react'
 import * as monaco from 'monaco-editor'
 import type { Comment, UserPresence, Change, CitationStyle } from '../hooks/useCollab'
 import { ReferencesPanel } from './ReferencesPanel'
-import { ASSET_DRAG_TYPE, imageMarkup, isImageName as isImage } from '../lib/assetDrag'
+import { ASSET_DRAG_TYPE, imageMarkup, isImageName as isImage, renameReferences, splitExtension } from '../lib/assetDrag'
+import { AssetNameDialog } from './AssetNameDialog'
 import { CommentThread } from './CommentThread'
 import { ChangesList } from './ChangesList'
 import type { useAssets } from '../hooks/useAssets'
 import { assetUrl, formatSize } from '../lib/api'
-import { Icon } from './ui'
+import { Icon, toast } from './ui'
 import type { editor as MonacoEditor } from 'monaco-editor'
 
 type Tab = 'comments' | 'changes' | 'refs' | 'assets' | 'users'
@@ -46,6 +47,16 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
   const { assets, uploading, error: assetError, refresh } = assetStore
   const upload = async (files: FileList) => { await assetStore.upload(files); onAssetsChanged() }
   const remove = async (name: string) => { await assetStore.remove(name); onAssetsChanged() }
+  const [renaming, setRenaming] = useState<string | null>(null)
+
+  /** Rename on the server, then update every reference to it in the source. */
+  const rename = async (from: string, to: string) => {
+    await assetStore.rename(from, to)
+    const ed = editorRef.current
+    const updated = ed ? renameReferences(ed, from, to) : 0
+    onAssetsChanged()
+    toast(updated ? `Renamed, and updated ${updated} ${updated === 1 ? 'reference' : 'references'} in the document` : 'Renamed')
+  }
 
   /** Insert a reference to an uploaded file at the cursor. */
   const insertAsset = (name: string) => {
@@ -333,11 +344,20 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
                         {formatSize(a.size)} · <a href={`${assetUrl(docId, a.name)}?download`} download={a.name}>Download</a>
                       </div>
                     </div>
+                    {canEdit && <button className="icon-btn x ren" onClick={() => setRenaming(a.name)} aria-label={`Rename ${a.name}`} title="Rename file"><Icon name="edit" size={13} /></button>}
                     {canEdit && <button className="icon-btn x" onClick={() => remove(a.name)} aria-label={`Delete ${a.name}`} title="Delete file"><Icon name="x" size={14} /></button>}
                   </div>
                 )
               })}
             </div>
+            {renaming && (() => {
+              const [base, ext] = splitExtension(renaming)
+              return <AssetNameDialog title="Rename file" action="Rename" initial={base} extension={ext}
+                previewUrl={isImage(renaming) ? assetUrl(docId, renaming) : undefined}
+                taken={assets.map(a => a.name).filter(n => n !== renaming)}
+                note="References to this file in the document are updated too."
+                onSubmit={to => rename(renaming, to)} onClose={() => setRenaming(null)} />
+            })()}
           </>
         )}
 

@@ -1,7 +1,8 @@
 import React, { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { AccountMenu } from '../auth'
-import { APP_NAME, LOGO_URL } from '../lib/brand'
+import { APP_NAME } from '../lib/brand'
+import { Logo } from './Logo'
 import { Icon } from './ui'
 
 /** Frame for full pages outside the editor: brand, a way back to the files, and the account menu. */
@@ -10,7 +11,7 @@ export function PageShell({ title, children }: { title: string; children: React.
   return (
     <div className="page">
       <header className="dash-top">
-        <Link to="/" className="brand"><img src={LOGO_URL} alt="" /><b>{APP_NAME}</b></Link>
+        <Link to="/" className="brand"><Logo /><b>{APP_NAME}</b></Link>
         <Link to="/" className="crumb hide-narrow"><Icon name="file" size={15} />My documents</Link>
         <div style={{ flex: 1 }} />
         <AccountMenu />
