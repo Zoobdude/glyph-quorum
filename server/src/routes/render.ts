@@ -11,7 +11,7 @@ export const render = Router()
 const router = render
 
 router.post('/docs/:id/compile', rateLimit('compile', 90, 60_000, byUser), h(async (req, res) => {
-  const { doc } = access(req)
+  const { doc } = await access(req)
   const { content, citationStyle, useLibrary } = req.body as { content?: unknown; citationStyle?: unknown; useLibrary?: unknown }
   if (typeof content !== 'string') throw new HttpError(400, 'content required')
   if (content.length > MAX_CONTENT) throw new HttpError(413, 'Document is too large to compile')
@@ -21,13 +21,13 @@ router.post('/docs/:id/compile', rateLimit('compile', 90, 60_000, byUser), h(asy
 }))
 
 router.get('/docs/:id/thumbnail', h(async (req, res) => {
-  const { doc } = access(req)
-  let thumb = getThumb(doc.id)
+  const { doc } = await access(req)
+  let thumb = await getThumb(doc.id)
   if (!thumb || thumb.version !== doc.updatedAt) {
-    const { content, citationStyle, useLibrary } = readDocument(doc.id)
+    const { content, citationStyle, useLibrary } = await readDocument(doc.id)
     const result = await compileTypst({ docId: doc.id, content, citationStyle, useLibrary, format: 'png' })
-    if (result.ok || result.error !== BUSY) saveThumb(doc.id, doc.updatedAt, result.ok ? result.data : null)
-    thumb = getThumb(doc.id)
+    if (result.ok || result.error !== BUSY) await saveThumb(doc.id, doc.updatedAt, result.ok ? result.data : null)
+    thumb = await getThumb(doc.id)
   }
   if (!thumb?.png) { res.status(404).end(); return }
   // The client asks for ?v=<updatedAt>, so a matching render can be cached for good.

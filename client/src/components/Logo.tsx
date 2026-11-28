@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom'
 /**
  * The "Fo" ligature logo, inline so it can redraw itself: it is keyed on the
  * current path, so every page change remounts it and replays the draw-in.
- * Keep in sync with public/logo.svg (used for the favicon).
+ * Keep in sync with public/logo.svg (README) and public/favicon.svg and the other icons.
  */
 export function Logo() {
   const { pathname } = useLocation()

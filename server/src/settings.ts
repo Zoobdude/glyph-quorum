@@ -14,30 +14,26 @@ const DEFAULTS: ServerSettings = {
   registration: process.env.ALLOW_REGISTRATION === 'false' ? 'invite' : 'open',
 }
 
-const selectAll = db.prepare('SELECT key, value FROM settings')
-const upsert = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+let cache: ServerSettings = { ...DEFAULTS }
 
-let cache: ServerSettings | null = null
-
-export function getSettings(): ServerSettings {
-  if (cache) return cache
-  const stored = Object.fromEntries((selectAll.all() as { key: string; value: string }[]).map(r => [r.key, r.value]))
+/** Read the stored settings into memory. Called once at startup; saveSettings keeps it current. */
+export async function loadSettings(): Promise<void> {
+  const stored = Object.fromEntries((await db.setting.findMany()).map(r => [r.key, r.value]))
   cache = {
     serverName: stored.serverName ?? DEFAULTS.serverName,
     registration: REGISTRATION_MODES.includes(stored.registration as RegistrationMode) ? stored.registration as RegistrationMode : DEFAULTS.registration,
   }
-  return cache
 }
 
-export function saveSettings(patch: Partial<ServerSettings>): ServerSettings {
-  db.transaction(() => {
-    for (const [key, value] of Object.entries(patch)) if (value !== undefined) upsert.run(key, String(value))
-  })()
-  cache = null
-  return getSettings()
+export const getSettings = (): ServerSettings => cache
+
+export async function saveSettings(patch: Partial<ServerSettings>): Promise<ServerSettings> {
+  const entries = Object.entries(patch).filter(([, v]) => v !== undefined).map(([key, v]) => [key, String(v)] as const)
+  await db.$transaction(entries.map(([key, value]) => db.setting.upsert({ where: { key }, create: { key, value }, update: { value } })))
+  await loadSettings()
+  return cache
 }
 
 // ── First-run setup ──────────────────────────────────────────────────────────
 
-const countUsers = db.prepare('SELECT COUNT(*) AS n FROM users')
-export const setupRequired = (): boolean => (countUsers.get() as { n: number }).n === 0
+export const setupRequired = async (): Promise<boolean> => (await db.user.count()) === 0

@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'crypto'
 import { readdirSync, statSync } from 'fs'
 import { join } from 'path'
-import { db, newId, ASSETS_DIR } from './db.js'
+import { db, dialect, newId, ASSETS_DIR, now, ms, msOrNull } from './db.js'
 import { signOutEverywhere, liveUserCount, type User } from './auth.js'
 import { deleteDocument } from './documents.js'
 import { hocuspocus } from './hocuspocus.js'
@@ -27,24 +27,13 @@ export interface AdminUserRow extends User {
   storage: number
 }
 
-const selectUsers = db.prepare(`
-  SELECT u.id, u.email, u.name, u.color, u.role, u.created_at AS createdAt, u.last_login_at AS lastLoginAt,
-         u.disabled_at AS disabledAt, (SELECT COUNT(*) FROM documents d WHERE d.owner_id = u.id) AS documents
-  FROM users u ORDER BY u.created_at`)
-const selectUser = db.prepare('SELECT id, email, name, color, role, disabled_at AS disabledAt FROM users WHERE id = ?')
-const countActiveAdmins = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled_at IS NULL")
-const setRoleStmt = db.prepare('UPDATE users SET role = ? WHERE id = ?')
-const setDisabledStmt = db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?')
-const setNameStmt = db.prepare('UPDATE users SET name = ? WHERE id = ?')
-const ownedDocIds = db.prepare('SELECT id FROM documents WHERE owner_id = ?')
-const transferDocs = db.prepare('UPDATE documents SET owner_id = ? WHERE owner_id = ?')
-const dropRedundantMemberships = db.prepare('DELETE FROM doc_members WHERE user_id = ? AND doc_id IN (SELECT id FROM documents WHERE owner_id = ?)')
-const deleteUserStmt = db.prepare('DELETE FROM users WHERE id = ?')
-const docOwners = db.prepare('SELECT id, owner_id AS ownerId FROM documents')
-
 export type UserRecord = User & { disabledAt: number | null }
-export const getUser = (id: string) => selectUser.get(id) as UserRecord | undefined
-export const activeAdminCount = (): number => (countActiveAdmins.get() as { n: number }).n
+
+export async function getUser(id: string): Promise<UserRecord | undefined> {
+  const u = await db.user.findUnique({ where: { id }, select: { id: true, email: true, name: true, color: true, role: true, disabledAt: true } })
+  return u ? { ...u, role: u.role as User['role'], disabledAt: msOrNull(u.disabledAt) } : undefined
+}
+export const activeAdminCount = (): Promise<number> => db.user.count({ where: { role: 'admin', disabledAt: null } })
 
 // Walking every asset folder is not free, so storage figures are cached briefly.
 let storageCache: { at: number; byDoc: Map<string, number> } | null = null
@@ -60,67 +49,86 @@ function storageByDoc(): Map<string, number> {
   return byDoc
 }
 
-export function listUsers(): AdminUserRow[] {
+export async function listUsers(): Promise<AdminUserRow[]> {
   const byDoc = storageByDoc()
+  const [users, docs] = await Promise.all([
+    db.user.findMany({
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, email: true, name: true, color: true, role: true, createdAt: true, lastLoginAt: true, disabledAt: true, _count: { select: { documents: true } } },
+    }),
+    db.document.findMany({ select: { id: true, ownerId: true } }),
+  ])
   const byOwner = new Map<string, number>()
-  for (const d of docOwners.all() as { id: string; ownerId: string }[]) byOwner.set(d.ownerId, (byOwner.get(d.ownerId) ?? 0) + (byDoc.get(d.id) ?? 0))
-  return (selectUsers.all() as Omit<AdminUserRow, 'storage'>[]).map(u => ({ ...u, storage: byOwner.get(u.id) ?? 0 }))
+  for (const d of docs) byOwner.set(d.ownerId, (byOwner.get(d.ownerId) ?? 0) + (byDoc.get(d.id) ?? 0))
+  return users.map(({ _count, ...u }) => ({
+    ...u, role: u.role as User['role'], createdAt: ms(u.createdAt), lastLoginAt: msOrNull(u.lastLoginAt), disabledAt: msOrNull(u.disabledAt),
+    documents: _count.documents, storage: byOwner.get(u.id) ?? 0,
+  }))
 }
 
-export function setRole(userId: string, role: User['role']): void { setRoleStmt.run(role, userId) }
-export function setName(userId: string, name: string): void { setNameStmt.run(name, userId) }
+export async function setRole(userId: string, role: User['role']): Promise<void> { await db.user.update({ where: { id: userId }, data: { role } }) }
+export async function setName(userId: string, name: string): Promise<void> { await db.user.update({ where: { id: userId }, data: { name } }) }
 
-export function setDisabled(userId: string, disabled: boolean): void {
-  setDisabledStmt.run(disabled ? Date.now() : null, userId)
-  if (disabled) signOutEverywhere(userId)
+export async function setDisabled(userId: string, disabled: boolean): Promise<void> {
+  await db.user.update({ where: { id: userId }, data: { disabledAt: disabled ? now() : null } })
+  if (disabled) await signOutEverywhere(userId)
 }
 
 /**
  * Delete an account. Its documents are either handed to `transferTo` or deleted with it.
  * Documents shared with the user simply lose that member.
  */
-export function deleteUser(userId: string, transferTo: string | null): { transferred: number; deleted: number } {
-  signOutEverywhere(userId)
-  const owned = (ownedDocIds.all(userId) as { id: string }[]).map(r => r.id)
+export async function deleteUser(userId: string, transferTo: string | null): Promise<{ transferred: number; deleted: number }> {
+  await signOutEverywhere(userId)
+  const owned = (await db.document.findMany({ where: { ownerId: userId }, select: { id: true } })).map(r => r.id)
   if (transferTo) {
-    db.transaction(() => {
-      transferDocs.run(transferTo, userId)
-      dropRedundantMemberships.run(transferTo, transferTo)
-      deleteUserStmt.run(userId)
-    })()
+    await db.$transaction([
+      db.document.updateMany({ where: { ownerId: userId }, data: { ownerId: transferTo } }),
+      // The new owner no longer needs to be a member of documents they now own.
+      db.docMember.deleteMany({ where: { userId: transferTo, document: { ownerId: transferTo } } }),
+      db.user.delete({ where: { id: userId } }),
+    ])
     // Live editors re-connect and are re-authorised against the new owner.
     for (const id of owned) hocuspocus.closeConnections(id)
     return { transferred: owned.length, deleted: 0 }
   }
-  for (const id of owned) { hocuspocus.closeConnections(id); deleteDocument(id) }
-  deleteUserStmt.run(userId)
+  for (const id of owned) { hocuspocus.closeConnections(id); await deleteDocument(id) }
+  await db.user.delete({ where: { id: userId } })
   storageCache = null
   return { transferred: 0, deleted: owned.length }
 }
 
 // ── Overview ─────────────────────────────────────────────────────────────────
 
-const counts = db.prepare(`SELECT
-  (SELECT COUNT(*) FROM users) AS users,
-  (SELECT COUNT(*) FROM users WHERE role = 'admin') AS admins,
-  (SELECT COUNT(*) FROM users WHERE disabled_at IS NOT NULL) AS disabled,
-  (SELECT COUNT(*) FROM users WHERE last_login_at > @week) AS activeWeek,
-  (SELECT COUNT(*) FROM documents WHERE trashed_at IS NULL) AS documents,
-  (SELECT COUNT(*) FROM documents WHERE trashed_at IS NOT NULL) AS trashed,
-  (SELECT COUNT(*) FROM documents WHERE updated_at > @week) AS editedWeek,
-  (SELECT COUNT(*) FROM sessions WHERE expires_at > @now) AS sessions`)
-const dbSize = db.prepare('SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()')
+async function databaseBytes(): Promise<number> {
+  const rows = dialect === 'postgres'
+    ? await db.$queryRawUnsafe<{ bytes: bigint }[]>('SELECT pg_database_size(current_database()) AS bytes')
+    : await db.$queryRawUnsafe<{ bytes: bigint }[]>('SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()')
+  return Number(rows[0]?.bytes ?? 0)
+}
 
-export function overview() {
-  const now = Date.now()
-  const c = counts.get({ now, week: now - 7 * 86400_000 }) as Record<string, number>
+export async function overview() {
+  const at = Date.now()
+  const week = BigInt(at - 7 * 86400_000)
+  const [users, admins, disabled, activeWeek, documents, trashed, editedWeek, sessions, database] = await Promise.all([
+    db.user.count(),
+    db.user.count({ where: { role: 'admin' } }),
+    db.user.count({ where: { disabledAt: { not: null } } }),
+    db.user.count({ where: { lastLoginAt: { gt: week } } }),
+    db.document.count({ where: { trashedAt: null } }),
+    db.document.count({ where: { trashedAt: { not: null } } }),
+    db.document.count({ where: { updatedAt: { gt: week } } }),
+    db.session.count({ where: { expiresAt: { gt: BigInt(at) } } }),
+    databaseBytes(),
+  ])
   let files = 0
   for (const v of storageByDoc().values()) files += v
   return {
-    ...c,
+    users, admins, disabled, activeWeek, documents, trashed, editedWeek, sessions,
     liveUsers: liveUserCount(),
     openDocuments: hocuspocus.getDocumentsCount(),
-    storage: { database: (dbSize.get() as { bytes: number }).bytes, files },
+    storage: { database, files },
+    database: dialect,
     uptime: Math.round(process.uptime()),
     version: process.env.npm_package_version ?? '0.1.0',
   }
@@ -140,29 +148,40 @@ export interface Invite {
   revokedAt: number | null
 }
 
-const INVITE_COLS = `i.id, i.email, i.role, u.name AS createdBy, i.created_at AS createdAt, i.expires_at AS expiresAt,
-  i.max_uses AS maxUses, i.uses, i.revoked_at AS revokedAt`
-const insertInvite = db.prepare(`INSERT INTO invites (token_hash, id, email, role, created_by, created_at, expires_at, max_uses)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-const selectInvites = db.prepare(`SELECT ${INVITE_COLS} FROM invites i LEFT JOIN users u ON u.id = i.created_by ORDER BY i.created_at DESC LIMIT 200`)
-const selectInviteByToken = db.prepare(`SELECT ${INVITE_COLS} FROM invites i LEFT JOIN users u ON u.id = i.created_by WHERE i.token_hash = ?`)
-const revokeInviteStmt = db.prepare('UPDATE invites SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL')
-const useInvite = db.prepare('UPDATE invites SET uses = uses + 1 WHERE token_hash = ? AND uses < max_uses AND revoked_at IS NULL AND expires_at > ?')
-const refundInvite = db.prepare('UPDATE invites SET uses = uses - 1 WHERE token_hash = ? AND uses > 0')
-const pruneInvites = db.prepare('DELETE FROM invites WHERE expires_at < ?')
+const INVITE_SELECT = {
+  id: true, email: true, role: true, createdAt: true, expiresAt: true, maxUses: true, uses: true, revokedAt: true,
+  creator: { select: { name: true } },
+} as const
+type InviteRow = { id: string; email: string | null; role: string; createdAt: bigint; expiresAt: bigint; maxUses: number; uses: number; revokedAt: bigint | null; creator: { name: string } | null }
+const toInvite = ({ creator, ...i }: InviteRow): Invite => ({
+  ...i, role: i.role as User['role'], createdBy: creator?.name ?? null,
+  createdAt: ms(i.createdAt), expiresAt: ms(i.expiresAt), revokedAt: msOrNull(i.revokedAt),
+})
 
-setInterval(() => pruneInvites.run(Date.now() - 30 * 86400_000), 3600_000).unref()
+async function pruneInvites() {
+  try { await db.invite.deleteMany({ where: { expiresAt: { lt: BigInt(Date.now() - 30 * 86400_000) } } }) }
+  catch (e) { console.warn('[folio] could not prune invites:', e) }
+}
+setInterval(pruneInvites, 3600_000).unref()
 
-export function createInvite(by: User, opts: { email: string | null; role: User['role']; days: number; maxUses: number }): { invite: Invite; token: string } {
+export async function createInvite(by: User, opts: { email: string | null; role: User['role']; days: number; maxUses: number }): Promise<{ invite: Invite; token: string }> {
   const token = randomBytes(24).toString('base64url')
-  const id = newId()
-  const now = Date.now()
-  insertInvite.run(sha256(token), id, opts.email, opts.role, by.id, now, now + opts.days * 86400_000, opts.maxUses)
-  return { token, invite: listInvites().find(i => i.id === id)! }
+  const at = Date.now()
+  const row = await db.invite.create({
+    data: {
+      tokenHash: sha256(token), id: newId(), email: opts.email?.toLowerCase() ?? null, role: opts.role, createdBy: by.id,
+      createdAt: BigInt(at), expiresAt: BigInt(at + opts.days * 86400_000), maxUses: opts.maxUses,
+    },
+    select: INVITE_SELECT,
+  })
+  return { token, invite: toInvite(row) }
 }
 
-export const listInvites = () => selectInvites.all() as Invite[]
-export const revokeInvite = (id: string): boolean => revokeInviteStmt.run(Date.now(), id).changes === 1
+export const listInvites = async (): Promise<Invite[]> =>
+  (await db.invite.findMany({ orderBy: { createdAt: 'desc' }, take: 200, select: INVITE_SELECT })).map(toInvite)
+
+export const revokeInvite = async (id: string): Promise<boolean> =>
+  (await db.invite.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: now() } })).count === 1
 
 /** Why an invite cannot be used, or null when it is valid (optionally for a specific email address). */
 export function inviteProblem(invite: Invite | undefined, email?: string): string | null {
@@ -173,9 +192,19 @@ export function inviteProblem(invite: Invite | undefined, email?: string): strin
   return null
 }
 
-export const findInvite = (token: string): Invite | undefined =>
-  token.length > 0 && token.length < 100 ? selectInviteByToken.get(sha256(token)) as Invite | undefined : undefined
+export async function findInvite(token: string): Promise<Invite | undefined> {
+  if (token.length === 0 || token.length >= 100) return undefined
+  const row = await db.invite.findUnique({ where: { tokenHash: sha256(token) }, select: INVITE_SELECT })
+  return row ? toInvite(row) : undefined
+}
 
 /** Atomically take one use of an invite. Returns false if it was used up or revoked in the meantime. */
-export const claimInvite = (token: string): boolean => useInvite.run(sha256(token), Date.now()).changes === 1
-export const releaseInvite = (token: string): void => { refundInvite.run(sha256(token)) }
+export const claimInvite = async (token: string): Promise<boolean> =>
+  (await db.invite.updateMany({
+    where: { tokenHash: sha256(token), uses: { lt: db.invite.fields.maxUses }, revokedAt: null, expiresAt: { gt: now() } },
+    data: { uses: { increment: 1 } },
+  })).count === 1
+
+export async function releaseInvite(token: string): Promise<void> {
+  await db.invite.updateMany({ where: { tokenHash: sha256(token), uses: { gt: 0 } }, data: { uses: { decrement: 1 } } })
+}

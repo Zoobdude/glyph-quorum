@@ -12,3 +12,6 @@ Dockerfile.dev
 docker-compose*.yml
 *.png
 !client/public/*.png
+
+# Local settings and secrets for Docker Compose
+.env

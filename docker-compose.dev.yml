@@ -2,20 +2,21 @@
 #   docker compose -f docker-compose.dev.yml up -d --build
 #   docker compose -f docker-compose.dev.yml logs -f
 #   docker compose -f docker-compose.dev.yml exec dev bash
-name: glyph-quorum-dev
+name: folio-dev
 
 services:
   dev:
     build:
       context: .
       dockerfile: Dockerfile.dev
-    image: glyph-quorum-dev
+    image: folio-dev
     init: true
     ports:
       - "3000:3000" # API + WebSocket (tsx watch)
       - "5173:5173" # Vite dev server (HMR) - open this one
     environment:
       - PORT=3000
+      - DATABASE_URL=${DATABASE_URL:-} # unset: SQLite in server/data
     volumes:
       - .:/app
       # Keep container-built dependencies separate from the host's.

@@ -9,29 +9,29 @@ import { me, byUser, access, email } from './common.js'
 export const sharing = Router()
 const router = sharing
 
-router.get('/docs/:id/members', h((req, res) => {
-  const { doc } = access(req)
+router.get('/docs/:id/members', h(async (req, res) => {
+  const { doc } = await access(req)
   res.json({ ...listMembers(doc), linkAccess: doc.linkAccess })
 }))
 
-router.put('/docs/:id/members', rateLimit('share', 60, 3600_000, byUser), h((req, res) => {
-  const { doc } = access(req, 'owner')
+router.put('/docs/:id/members', rateLimit('share', 60, 3600_000, byUser), h(async (req, res) => {
+  const { doc } = await access(req, 'owner')
   const role = req.body.role
   if (role !== 'viewer' && role !== 'editor') throw new HttpError(400, 'Invalid role')
-  const target = findUserByEmail(email(req.body.email))
+  const target = await findUserByEmail(email(req.body.email))
   if (!target) throw new HttpError(404, 'No account with that email — ask them to sign up first')
   if (target.id === doc.ownerId) throw new HttpError(400, 'That person already owns this document')
-  if (memberCount(doc.id) >= MAX_MEMBERS) throw new HttpError(400, 'This document has reached its sharing limit')
-  setMember(doc.id, target.id, role)
+  if (await memberCount(doc.id) >= MAX_MEMBERS) throw new HttpError(400, 'This document has reached its sharing limit')
+  await setMember(doc.id, target.id, role)
   reauthorize(doc.id)
-  res.json(listMembers(doc))
+  res.json(await listMembers(doc))
 }))
 
-router.delete('/docs/:id/members/:userId', h((req, res) => {
-  const { doc, role } = access(req)
+router.delete('/docs/:id/members/:userId', h(async (req, res) => {
+  const { doc, role } = await access(req)
   // Owners can remove anyone; other people can only remove themselves.
   if (role !== 'owner' && req.params.userId !== me(req).id) throw new HttpError(403, 'Only the owner can do that')
-  removeMember(doc.id, req.params.userId)
+  await removeMember(doc.id, req.params.userId)
   reauthorize(doc.id)
   res.json({ ok: true })
 }))

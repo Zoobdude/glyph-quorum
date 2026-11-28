@@ -1,5 +1,5 @@
 {
-  "name": "glyph-quorum",
+  "name": "folio",
   "private": true,
   "workspaces": ["server", "client"],
   "scripts": {

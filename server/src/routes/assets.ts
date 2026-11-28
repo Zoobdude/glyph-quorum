@@ -40,12 +40,12 @@ function listAssets(docId: string): { name: string; size: number; modified: numb
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-router.get('/docs/:id/assets', h((req, res) => {
-  res.json({ files: listAssets(access(req).doc.id) })
+router.get('/docs/:id/assets', h(async (req, res) => {
+  res.json({ files: listAssets((await access(req)).doc.id) })
 }))
 
-router.get('/docs/:id/assets/:name', h((req, res) => {
-  const { doc } = access(req)
+router.get('/docs/:id/assets/:name', h(async (req, res) => {
+  const { doc } = await access(req)
   const name = assetName(req)
   // Uploaded files are untrusted (SVG can carry script): serve them inert.
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
@@ -60,8 +60,8 @@ router.get('/docs/:id/assets/:name', h((req, res) => {
 router.put('/docs/:id/assets/:name',
   rateLimit('upload', 240, 60_000, byUser),
   express.raw({ type: () => true, limit: MAX_ASSET_BYTES }),
-  h((req, res) => {
-    const { doc } = access(req, 'editor')
+  h(async (req, res) => {
+    const { doc } = await access(req, 'editor')
     const name = assetName(req)
     const body = req.body as unknown
     if (!Buffer.isBuffer(body) || body.length === 0) throw new HttpError(400, 'Empty upload')
@@ -85,8 +85,8 @@ router.put('/docs/:id/assets/:name',
   }))
 
 /** Rename a file. The extension must stay the same, so its type (and how Typst reads it) cannot change. */
-router.post('/docs/:id/assets/:name/rename', h((req, res) => {
-  const { doc } = access(req, 'editor')
+router.post('/docs/:id/assets/:name/rename', h(async (req, res) => {
+  const { doc } = await access(req, 'editor')
   const from = assetName(req)
   const to = validName(req.body?.to)
   if (extname(to).toLowerCase() !== extname(from).toLowerCase()) throw new HttpError(400, 'A renamed file must keep its extension')
@@ -102,8 +102,8 @@ router.post('/docs/:id/assets/:name/rename', h((req, res) => {
   res.json({ ok: true, name: to })
 }))
 
-router.delete('/docs/:id/assets/:name', h((req, res) => {
-  const { doc } = access(req, 'editor')
+router.delete('/docs/:id/assets/:name', h(async (req, res) => {
+  const { doc } = await access(req, 'editor')
   const path = join(getAssetsDir(doc.id), assetName(req))
   if (existsSync(path)) unlinkSync(path)
   touchAssets(doc.id)

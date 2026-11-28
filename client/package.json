@@ -1,5 +1,5 @@
 {
-  "name": "@glyph-quorum/client",
+  "name": "@folio/client",
   "version": "0.1.0",
   "private": true,
   "scripts": {

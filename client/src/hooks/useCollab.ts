@@ -42,8 +42,8 @@ export interface Change {
   endOffset?: number
 }
 
-const TRACK_CHANGES_KEY = 'quorum-track-changes'
-const SPELL_CHECK_KEY = 'quorum-spell-check'
+const TRACK_CHANGES_KEY = 'folio-track-changes'
+const SPELL_CHECK_KEY = 'folio-spell-check'
 const MERGE_WINDOW_MS = 2000
 
 function relPos(yText: Y.Text, index: number) {

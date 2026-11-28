@@ -117,7 +117,7 @@ function citedKeys(content: string): Set<string> {
 const typstString = (text: string): string =>
   `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`
 
-function buildSource(content: string, docId: string, citationStyle: CitationStyle, useLibrary: boolean): string {
+async function buildSource(content: string, docId: string, citationStyle: CitationStyle, useLibrary: boolean): Promise<string> {
   const bibFiles = listBibFilenames(docId)
   const keys = bibKeys(docId, bibFiles)
 
@@ -126,7 +126,7 @@ function buildSource(content: string, docId: string, citationStyle: CitationStyl
   let libraryBib = ''
   if (useLibrary) {
     const wanted = [...citedKeys(content)].filter(k => !keys.has(k))
-    const entries = wanted.length ? resolveCitations(docId, wanted) : []
+    const entries = wanted.length ? await resolveCitations(docId, wanted) : []
     for (const e of entries) keys.add(e.key)
     libraryBib = formatBibtex(entries)
   }
@@ -206,7 +206,7 @@ export function compileTypst({ docId, content, citationStyle = DEFAULT_CITATION_
   const pending = inFlight.get(key)
   if (pending) return pending
 
-  const job = withSlot(() => runTypst(docId, buildSource(content, docId, citationStyle, useLibrary), format))
+  const job = withSlot(async () => runTypst(docId, await buildSource(content, docId, citationStyle, useLibrary), format))
     .catch((e): CompileResult => ({
       ok: false,
       error: (e as Error).message === 'busy' ? BUSY : String(e),

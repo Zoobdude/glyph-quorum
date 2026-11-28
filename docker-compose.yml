@@ -1,19 +1,27 @@
+name: folio
+
 services:
-  glyph-quorum:
+  folio:
     build:
       context: .
       dockerfile: Dockerfile
-    image: ghcr.io/zoobdude/glyph-quorum:latest
+    image: ghcr.io/zoobdude/folio:latest
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:3000"
     environment:
       - PORT=3000
+      # Leave unset for SQLite in the data volume, or see docker-compose.postgres.yml.
+      - DATABASE_URL=${DATABASE_URL:-}
+      # Passed through only when set in your shell or .env file.
+      - ALLOW_REGISTRATION
+      - TRUST_PROXY
+      - ALLOWED_ORIGINS
     init: true
     security_opt:
       - no-new-privileges:true
     volumes:
-      - glyph-quorum-data:/app/server/data
+      - folio-data:/app/server/data
     restart: unless-stopped
 
 volumes:
-  glyph-quorum-data:
+  folio-data:

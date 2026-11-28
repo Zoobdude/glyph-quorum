@@ -13,7 +13,7 @@ const limit = rateLimit('setup', 10, 15 * 60_000)
 
 /** Final step: create the administrator, store the server settings, and sign in. */
 setup.post('/setup', limit, h(async (req, res) => {
-  if (!setupRequired()) throw new HttpError(409, 'This server is already set up')
+  if (!await setupRequired()) throw new HttpError(409, 'This server is already set up')
   const addr = email(req.body.email)
   const name = str(req.body.name, 'Name', 1, 60)
   const pw = password(req.body.password)
@@ -21,13 +21,14 @@ setup.post('/setup', limit, h(async (req, res) => {
   const registration = req.body.registration as RegistrationMode
   if (!REGISTRATION_MODES.includes(registration)) throw new HttpError(400, 'Choose who can sign up')
 
-  const admin = await createUser(addr, name, pw, 'admin', () => {
-    if (!setupRequired()) throw new HttpError(409, 'This server is already set up')
+  // Checked again inside the insert's transaction, so two simultaneous setups cannot both succeed.
+  const admin = await createUser(addr, name, pw, 'admin', async tx => {
+    if (await tx.user.count() > 0) throw new HttpError(409, 'This server is already set up')
   })
-  saveSettings({ serverName, registration })
-  const adopted = adoptLegacyRooms(admin.id)
-  audit(admin, 'server.setup', `Registration: ${registration}${adopted ? `; migrated ${adopted} legacy room(s)` : ''}`)
+  await saveSettings({ serverName, registration })
+  const adopted = await adoptLegacyRooms(admin.id)
+  await audit(admin, 'server.setup', `Registration: ${registration}${adopted ? `; migrated ${adopted} legacy room(s)` : ''}`)
 
-  startSession(req, res, admin.id)
+  await startSession(req, res, admin.id)
   res.status(201).json({ user: publicUser(admin), adopted })
 }))

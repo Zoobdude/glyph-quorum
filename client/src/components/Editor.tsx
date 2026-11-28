@@ -17,8 +17,8 @@ import { loadSpellChecker, findSpellIssues, registerSpellCodeActions, updateSpel
 loader.config({ monaco })
 
 registerTypstLanguage(monaco)
-monaco.editor.defineTheme('quorum-typst', buildMonacoTheme({}))
-monaco.editor.defineTheme('quorum-typst-dark', buildMonacoTheme({}, true))
+monaco.editor.defineTheme('folio-typst', buildMonacoTheme({}))
+monaco.editor.defineTheme('folio-typst-dark', buildMonacoTheme({}, true))
 registerSpellCodeActions()
 // Monaco measures glyph widths once; re-measure when the bundled editor font finishes loading.
 document.fonts?.ready.then(() => monaco.editor.remeasureFonts())
@@ -49,7 +49,7 @@ interface Props {
 
 export function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false, onPasteImage }: Props) {
   const editorRef      = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
-  const themeName      = useTheme().theme === 'dark' ? 'quorum-typst-dark' : 'quorum-typst'
+  const themeName      = useTheme().theme === 'dark' ? 'folio-typst-dark' : 'folio-typst'
   const themeNameRef   = useRef(themeName)
   themeNameRef.current = themeName
   const containerRef   = useRef<HTMLDivElement>(null)
@@ -232,10 +232,10 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
 
     const active = comments.filter(c => !c.resolved)
 
-    let styleEl = document.getElementById('quorum-comment-styles') as HTMLStyleElement | null
+    let styleEl = document.getElementById('folio-comment-styles') as HTMLStyleElement | null
     if (!styleEl) {
       styleEl = document.createElement('style')
-      styleEl.id = 'quorum-comment-styles'
+      styleEl.id = 'folio-comment-styles'
       document.head.appendChild(styleEl)
     }
     styleEl.textContent = active
@@ -261,10 +261,10 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
     const model = ed?.getModel()
     if (!ed || !model) return
 
-    let styleEl = document.getElementById('quorum-change-styles') as HTMLStyleElement | null
+    let styleEl = document.getElementById('folio-change-styles') as HTMLStyleElement | null
     if (!styleEl) {
       styleEl = document.createElement('style')
-      styleEl.id = 'quorum-change-styles'
+      styleEl.id = 'folio-change-styles'
       document.head.appendChild(styleEl)
     }
     const pending = changes.filter(c => c.status === 'pending' && c.startOffset !== undefined && c.endOffset !== undefined)

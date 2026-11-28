@@ -1,7 +1,7 @@
 import type { editor as MonacoEditor } from 'monaco-editor'
 
 /** MIME type carried when a file tile in the sidebar is dragged onto the editor. */
-export const ASSET_DRAG_TYPE = 'application/x-glyph-asset'
+export const ASSET_DRAG_TYPE = 'application/x-folio-asset'
 
 export const isImageName = (name: string) => /\.(png|jpe?g|gif|webp|svg)$/i.test(name)
 

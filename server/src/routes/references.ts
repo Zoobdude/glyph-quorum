@@ -32,43 +32,43 @@ const refId = (req: Request): string => {
   return req.params.refId
 }
 
-references.get('/refs', h((req, res) => {
-  res.json({ refs: listReferences(me(req).id) })
+references.get('/refs', h(async (req, res) => {
+  res.json({ refs: await listReferences(me(req).id) })
 }))
 
-references.post('/refs', h((req, res) => {
+references.post('/refs', h(async (req, res) => {
   const e = entry(req.body)
-  if (referenceCount(me(req).id) >= MAX_REFS) throw new HttpError(400, `A library can hold at most ${MAX_REFS} references`)
-  if (keyTaken(me(req).id, e.key)) throw new HttpError(409, `You already have a reference with the key “${e.key}”`)
-  res.status(201).json({ ref: createReference(me(req).id, e) })
+  if (await referenceCount(me(req).id) >= MAX_REFS) throw new HttpError(400, `A library can hold at most ${MAX_REFS} references`)
+  if (await keyTaken(me(req).id, e.key)) throw new HttpError(409, `You already have a reference with the key “${e.key}”`)
+  res.status(201).json({ ref: await createReference(me(req).id, e) })
 }))
 
-references.put('/refs/:refId', h((req, res) => {
+references.put('/refs/:refId', h(async (req, res) => {
   const e = entry(req.body)
-  if (keyTaken(me(req).id, e.key, refId(req))) throw new HttpError(409, `You already have a reference with the key “${e.key}”`)
-  const ref = updateReference(me(req).id, refId(req), e)
+  if (await keyTaken(me(req).id, e.key, refId(req))) throw new HttpError(409, `You already have a reference with the key “${e.key}”`)
+  const ref = await updateReference(me(req).id, refId(req), e)
   if (!ref) throw new HttpError(404, 'Reference not found')
   res.json({ ref })
 }))
 
-references.delete('/refs/:refId', h((req, res) => {
-  if (!deleteReference(me(req).id, refId(req))) throw new HttpError(404, 'Reference not found')
+references.delete('/refs/:refId', h(async (req, res) => {
+  if (!await deleteReference(me(req).id, refId(req))) throw new HttpError(404, 'Reference not found')
   res.json({ ok: true })
 }))
 
 /** Import BibTeX (pasted or from a .bib file). */
-references.post('/refs/import', rateLimit('refs-import', 30, 3600_000, byUser), h((req, res) => {
+references.post('/refs/import', rateLimit('refs-import', 30, 3600_000, byUser), h(async (req, res) => {
   const { bibtex, replace } = req.body as { bibtex?: unknown; replace?: unknown }
   if (typeof bibtex !== 'string' || !bibtex.trim()) throw new HttpError(400, 'Nothing to import')
   const { entries, skipped } = parseBibtex(bibtex)
   if (entries.length === 0) throw new HttpError(400, 'No BibTeX entries were found in that text')
-  const result = importReferences(me(req).id, entries, replace === true)
+  const result = await importReferences(me(req).id, entries, replace === true)
   res.json({ ...result, unreadable: skipped })
 }))
 
-references.get('/refs/export', h((req, res) => {
+references.get('/refs/export', h(async (req, res) => {
   res.setHeader('Content-Disposition', 'attachment; filename="references.bib"')
-  res.type('text/plain; charset=utf-8').send(exportBibtex(me(req).id))
+  res.type('text/plain; charset=utf-8').send(await exportBibtex(me(req).id))
 }))
 
 // ── DOI lookup ───────────────────────────────────────────────────────────────

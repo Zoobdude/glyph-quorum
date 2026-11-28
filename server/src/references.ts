@@ -1,4 +1,4 @@
-import { db, newId } from './db.js'
+import { db, newId, now, ms } from './db.js'
 import { formatBibtex, type BibEntry } from './bibtex.js'
 
 export interface Reference {
@@ -11,16 +11,9 @@ export interface Reference {
 
 export const MAX_REFS = 10_000
 
-const selectAll = db.prepare('SELECT id, cite_key AS key, type, fields, updated_at AS updatedAt FROM refs WHERE owner_id = ? ORDER BY cite_key COLLATE NOCASE')
-const selectOne = db.prepare('SELECT id, cite_key AS key, type, fields, updated_at AS updatedAt FROM refs WHERE owner_id = ? AND id = ?')
-const selectByKey = db.prepare('SELECT id, cite_key AS key, type, fields, updated_at AS updatedAt FROM refs WHERE owner_id = ? AND cite_key = ?')
-const countStmt = db.prepare('SELECT COUNT(*) AS n FROM refs WHERE owner_id = ?')
-const insertStmt = db.prepare('INSERT INTO refs (id, owner_id, cite_key, type, fields, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-const updateStmt = db.prepare('UPDATE refs SET cite_key = ?, type = ?, fields = ?, updated_at = ? WHERE owner_id = ? AND id = ?')
-const deleteStmt = db.prepare('DELETE FROM refs WHERE owner_id = ? AND id = ?')
-
-type Row = Omit<Reference, 'fields'> & { fields: string }
-const hydrate = (r: Row): Reference => ({ ...r, fields: JSON.parse(r.fields) })
+type Row = { id: string; citeKey: string; type: string; fields: string; updatedAt: bigint }
+const SELECT = { id: true, citeKey: true, type: true, fields: true, updatedAt: true } as const
+const hydrate = (r: Row): Reference => ({ id: r.id, key: r.citeKey, type: r.type, fields: JSON.parse(r.fields), updatedAt: ms(r.updatedAt) })
 
 /**
  * Bumped on every library change. Compile results depend on library contents,
@@ -32,65 +25,75 @@ export const libraryVersion = (): number => version
 export const onLibraryChange = (fn: () => void): void => { listeners.push(fn) }
 const changed = () => { version++; listeners.forEach(fn => fn()) }
 
-export const listReferences = (ownerId: string): Reference[] => (selectAll.all(ownerId) as Row[]).map(hydrate)
-export const referenceCount = (ownerId: string): number => (countStmt.get(ownerId) as { n: number }).n
-export const keyTaken = (ownerId: string, key: string, exceptId?: string): boolean => {
-  const row = selectByKey.get(ownerId, key) as Row | undefined
+export async function listReferences(ownerId: string): Promise<Reference[]> {
+  const rows = await db.ref.findMany({ where: { ownerId }, select: SELECT })
+  // Case-insensitive by key, the same on every database.
+  return rows.map(hydrate).sort((a, b) => a.key.toLowerCase().localeCompare(b.key.toLowerCase()) || a.key.localeCompare(b.key))
+}
+export const referenceCount = (ownerId: string): Promise<number> => db.ref.count({ where: { ownerId } })
+export async function keyTaken(ownerId: string, key: string, exceptId?: string): Promise<boolean> {
+  const row = await db.ref.findUnique({ where: { ownerId_citeKey: { ownerId, citeKey: key } }, select: { id: true } })
   return !!row && row.id !== exceptId
 }
 
-export function createReference(ownerId: string, entry: BibEntry): Reference {
-  const id = newId()
-  const now = Date.now()
-  insertStmt.run(id, ownerId, entry.key, entry.type, JSON.stringify(entry.fields), now, now)
+export async function createReference(ownerId: string, entry: BibEntry): Promise<Reference> {
+  const at = now()
+  const row = await db.ref.create({
+    data: { id: newId(), ownerId, citeKey: entry.key, type: entry.type, fields: JSON.stringify(entry.fields), createdAt: at, updatedAt: at },
+    select: SELECT,
+  })
   changed()
-  return hydrate(selectOne.get(ownerId, id) as Row)
+  return hydrate(row)
 }
 
-export function updateReference(ownerId: string, id: string, entry: BibEntry): Reference | null {
-  if (updateStmt.run(entry.key, entry.type, JSON.stringify(entry.fields), Date.now(), ownerId, id).changes === 0) return null
+export async function updateReference(ownerId: string, id: string, entry: BibEntry): Promise<Reference | null> {
+  const { count } = await db.ref.updateMany({
+    where: { ownerId, id },
+    data: { citeKey: entry.key, type: entry.type, fields: JSON.stringify(entry.fields), updatedAt: now() },
+  })
+  if (count === 0) return null
   changed()
-  return hydrate(selectOne.get(ownerId, id) as Row)
+  return hydrate((await db.ref.findUnique({ where: { id }, select: SELECT }))!)
 }
 
-export function deleteReference(ownerId: string, id: string): boolean {
-  const ok = deleteStmt.run(ownerId, id).changes === 1
+export async function deleteReference(ownerId: string, id: string): Promise<boolean> {
+  const ok = (await db.ref.deleteMany({ where: { ownerId, id } })).count === 1
   if (ok) changed()
   return ok
 }
 
 /** Add many entries at once. Entries whose key already exists are replaced or skipped. */
-export function importReferences(ownerId: string, entries: BibEntry[], replace: boolean): { added: number; updated: number; skipped: number } {
+export async function importReferences(ownerId: string, entries: BibEntry[], replace: boolean): Promise<{ added: number; updated: number; skipped: number }> {
   const result = { added: 0, updated: 0, skipped: 0 }
-  db.transaction(() => {
-    let room = MAX_REFS - referenceCount(ownerId)
-    const now = Date.now()
+  await db.$transaction(async tx => {
+    let room = MAX_REFS - await tx.ref.count({ where: { ownerId } })
+    const at = now()
+    const existing = new Map((await tx.ref.findMany({
+      where: { ownerId, citeKey: { in: [...new Set(entries.map(e => e.key))] } }, select: { id: true, citeKey: true },
+    })).map(r => [r.citeKey, r.id]))
     for (const e of entries) {
-      const existing = selectByKey.get(ownerId, e.key) as Row | undefined
-      if (existing) {
+      const id = existing.get(e.key)
+      const fields = JSON.stringify(e.fields)
+      if (id) {
         if (!replace) { result.skipped++; continue }
-        updateStmt.run(e.key, e.type, JSON.stringify(e.fields), now, ownerId, existing.id)
+        await tx.ref.update({ where: { id }, data: { citeKey: e.key, type: e.type, fields, updatedAt: at } })
         result.updated++
       } else if (room > 0) {
-        insertStmt.run(newId(), ownerId, e.key, e.type, JSON.stringify(e.fields), now, now)
+        const newRef = newId()
+        await tx.ref.create({ data: { id: newRef, ownerId, citeKey: e.key, type: e.type, fields, createdAt: at, updatedAt: at } })
+        existing.set(e.key, newRef) // a key repeated within the file updates the entry just added
         result.added++
         room--
       } else result.skipped++
     }
-  })()
+  }, { timeout: 120_000 })
   if (result.added || result.updated) changed()
   return result
 }
 
-export const exportBibtex = (ownerId: string): string => formatBibtex(listReferences(ownerId))
+export const exportBibtex = async (ownerId: string): Promise<string> => formatBibtex(await listReferences(ownerId))
 
 // ── Resolution at compile time ───────────────────────────────────────────────
-
-const contributors = db.prepare(`
-  SELECT owner_id AS id, 0 AS rank FROM documents WHERE id = @doc
-  UNION ALL
-  SELECT user_id AS id, 1 AS rank FROM doc_members WHERE doc_id = @doc AND role = 'editor'
-  ORDER BY rank, id`)
 
 /**
  * Find library entries for the keys a document cites. The libraries of the
@@ -98,16 +101,25 @@ const contributors = db.prepare(`
  * so every collaborator gets the same result no matter who triggers the compile.
  * Only the cited entries are returned — the rest of anyone's library stays private.
  */
-export function resolveCitations(docId: string, keys: Iterable<string>): BibEntry[] {
-  const owners = (contributors.all({ doc: docId }) as { id: string }[]).map(r => r.id)
-  const found: BibEntry[] = []
-  let budget = 2000
-  for (const key of keys) {
-    if (--budget < 0) break
-    for (const owner of owners) {
-      const row = selectByKey.get(owner, key) as Row | undefined
-      if (row) { found.push({ key: row.key, type: row.type, fields: JSON.parse(row.fields) }); break }
-    }
+export async function resolveCitations(docId: string, keys: Iterable<string>): Promise<BibEntry[]> {
+  const doc = await db.document.findUnique({
+    where: { id: docId },
+    select: { ownerId: true, members: { where: { role: 'editor' }, orderBy: { userId: 'asc' }, select: { userId: true } } },
+  })
+  if (!doc) return []
+  const owners = [doc.ownerId, ...doc.members.map(m => m.userId)]
+  const wanted = [...new Set(keys)].slice(0, 2000)
+  if (wanted.length === 0) return []
+  const rows = await db.ref.findMany({ where: { ownerId: { in: owners }, citeKey: { in: wanted } }, select: { ownerId: true, citeKey: true, type: true, fields: true } })
+  // Earlier libraries in `owners` win when several define the same key.
+  const rank = new Map(owners.map((id, i) => [id, i]))
+  const best = new Map<string, (typeof rows)[number]>()
+  for (const r of rows) {
+    const current = best.get(r.citeKey)
+    if (!current || rank.get(r.ownerId)! < rank.get(current.ownerId)!) best.set(r.citeKey, r)
   }
-  return found
+  return wanted.flatMap(key => {
+    const r = best.get(key)
+    return r ? [{ key: r.citeKey, type: r.type, fields: JSON.parse(r.fields) as Record<string, string> }] : []
+  })
 }
