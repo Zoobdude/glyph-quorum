@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, type RegistrationMode, type User } from '../lib/api'
-import { APP_NAME, LOGO_URL } from '../lib/brand'
+import { APP_NAME } from '../lib/brand'
+import { Logo } from '../components/Logo'
 import { useAuth } from '../auth'
 
 export const REGISTRATION_CHOICES: { id: RegistrationMode; title: string; detail: string }[] = [
@@ -10,12 +11,11 @@ export const REGISTRATION_CHOICES: { id: RegistrationMode; title: string; detail
   { id: 'closed', title: 'Closed', detail: 'Nobody can sign up. Administrators create every account.' },
 ]
 
-/** First-run wizard: prove you control the server, create the administrator, choose who may join. */
+/** First-run wizard: create the administrator, choose who may join. */
 export function Setup() {
   const { refresh } = useAuth()
   const navigate = useNavigate()
   const [step, setStep] = useState(0)
-  const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -37,40 +37,28 @@ export function Setup() {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (step === 0) run(async () => { await api('/setup/verify', { body: { code } }); setStep(1) })
-    else if (step === 1) {
+    if (step === 0) {
       if (password !== confirm) { setError('The two passwords do not match'); return }
-      setStep(2)
-    } else if (step === 2) run(async () => {
-      const r = await api<{ user: User; adopted: number }>('/setup', { body: { code, name, email, password, serverName, registration } })
+      setError('')
+      setStep(1)
+    } else if (step === 1) run(async () => {
+      const r = await api<{ user: User; adopted: number }>('/setup', { body: { name, email, password, serverName, registration } })
       setAdopted(r.adopted)
-      setStep(3)
+      setStep(2)
     })
     else { navigate('/', { replace: true }); refresh() } // setup is complete and the session cookie is set: load the app
   }
 
-  const titles = ['Welcome', 'Create the administrator', 'Server settings', 'All set']
+  const titles = ['Create the administrator', 'Server settings', 'All set']
 
   return (
     <div className="auth-page">
       <form className="auth-card wide" onSubmit={submit}>
-        <div className="brand"><img src={LOGO_URL} alt="" /><b>{APP_NAME}</b></div>
-        <div className="steps" aria-hidden="true">{[0, 1, 2, 3].map(i => <i key={i} className={i <= step ? 'done' : ''} />)}</div>
+        <div className="brand"><Logo /><b>{APP_NAME}</b></div>
+        <div className="steps" aria-hidden="true">{[0, 1, 2].map(i => <i key={i} className={i <= step ? 'done' : ''} />)}</div>
         <h1>{titles[step]}</h1>
 
         {step === 0 && <>
-          <p className="sub">This server has not been set up yet. To prove you control it, enter the setup code printed in the server log.</p>
-          {error && <div className="form-error" role="alert">{error}</div>}
-          <div className="field">
-            <label className="label" htmlFor="code">Setup code</label>
-            <input id="code" className="input mono" value={code} onChange={e => setCode(e.target.value)} placeholder="XXXX-XXXX" autoComplete="off" spellCheck={false} required autoFocus />
-            <p className="hint" style={{ marginTop: 8, fontSize: 12 }}>
-              With Docker: <code>docker compose logs</code>. The code appears in a box under “First-run setup”. If you set <code>SETUP_TOKEN</code>, use that value.
-            </p>
-          </div>
-        </>}
-
-        {step === 1 && <>
           <p className="sub">This account manages users, invites and settings. You can add more administrators later.</p>
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="field">
@@ -91,7 +79,7 @@ export function Setup() {
           </div>
         </>}
 
-        {step === 2 && <>
+        {step === 1 && <>
           <p className="sub">Both can be changed later in the admin centre.</p>
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="field">
@@ -109,7 +97,7 @@ export function Setup() {
           </div>
         </>}
 
-        {step === 3 && <>
+        {step === 2 && <>
           <p className="sub">
             {serverName} is ready and you are signed in as its administrator.
             {adopted > 0 && ` ${adopted} existing ${adopted === 1 ? 'room was' : 'rooms were'} moved into your documents.`}
@@ -122,9 +110,9 @@ export function Setup() {
         </>}
 
         <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-          {(step === 1 || step === 2) && <button type="button" className="btn btn-lg" onClick={() => setStep(step - 1)} disabled={busy}>Back</button>}
+          {step === 1 && <button type="button" className="btn btn-lg" onClick={() => setStep(step - 1)} disabled={busy}>Back</button>}
           <button className="btn btn-primary btn-lg" style={{ flex: 1 }} disabled={busy}>
-            {busy ? 'One moment…' : step === 2 ? 'Finish setup' : step === 3 ? 'Go to my documents' : 'Continue'}
+            {busy ? 'One moment…' : step === 1 ? 'Finish setup' : step === 2 ? 'Go to my documents' : 'Continue'}
           </button>
         </div>
       </form>

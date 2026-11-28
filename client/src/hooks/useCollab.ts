@@ -3,6 +3,7 @@ import * as Y from 'yjs'
 import { HocuspocusProvider } from '@hocuspocus/provider'
 import { MonacoBinding } from 'y-monaco'
 import type { editor as MonacoEditor } from 'monaco-editor'
+import { DEFAULT_CITATION_STYLE, normaliseStyle, type CitationStyle } from '../lib/citationStyles'
 
 export interface UserPresence {
   clientId: number
@@ -41,8 +42,8 @@ export interface Change {
   endOffset?: number
 }
 
-const TRACK_CHANGES_KEY = 'quorum-track-changes'
-const SPELL_CHECK_KEY = 'quorum-spell-check'
+const TRACK_CHANGES_KEY = 'folio-track-changes'
+const SPELL_CHECK_KEY = 'folio-spell-check'
 const MERGE_WINDOW_MS = 2000
 
 function relPos(yText: Y.Text, index: number) {
@@ -60,7 +61,7 @@ function resolveOffset(doc: Y.Doc, json: ReturnType<typeof Y.relativePositionToJ
 const WS_URL = import.meta.env.VITE_WS_URL ??
   `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
 
-export type CitationStyle = 'numbered' | 'author-date'
+export type { CitationStyle } from '../lib/citationStyles'
 
 interface Options {
   /** Called when the server closes the connection (e.g. access was changed) so the caller can re-check permissions. */
@@ -81,7 +82,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
   const [dictionary, setDictionary] = useState<string[]>([])
   const [trackChanges, setTrackChanges] = useState(() => localStorage.getItem(TRACK_CHANGES_KEY) === '1')
   const [spellCheckEnabled, setSpellCheckEnabled] = useState(() => localStorage.getItem(SPELL_CHECK_KEY) !== '0')
-  const [citationStyle, setCitationStyleState] = useState<CitationStyle>('author-date')
+  const [citationStyle, setCitationStyleState] = useState<CitationStyle>(DEFAULT_CITATION_STYLE)
 
   const docRef = useRef<Y.Doc | null>(null)
   const providerRef = useRef<HocuspocusProvider | null>(null)
@@ -169,7 +170,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
     const ySettings = doc.getMap<unknown>('settings')
     ySettingsRef.current = ySettings
     const syncSettings = () => {
-      setCitationStyleState((ySettings.get('citationStyle') as CitationStyle) ?? 'author-date')
+      setCitationStyleState(normaliseStyle(ySettings.get('citationStyle')))
       const t = ySettings.get('title')
       setTitle(typeof t === 'string' ? t : null)
       setUseLibraryState(ySettings.get('useLibrary') !== false)

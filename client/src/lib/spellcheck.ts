@@ -7,7 +7,7 @@ const PROSE_TOKEN_TYPES = new Set(['', 'bold.typst', 'italic.typst'])
 
 /** Product/technical names that would otherwise false-positive against the
  *  general English dictionary. */
-const BUILT_IN_ALLOWLIST = ['typst', 'glyph', 'quorum', 'hocuspocus']
+const BUILT_IN_ALLOWLIST = ['typst', 'folio', 'hocuspocus']
 
 const WORD_RE = /[A-Za-z][A-Za-z'’-]*/g
 
@@ -93,8 +93,8 @@ export function findSpellIssues(spell: SpellChecker, text: string, extraDictiona
 // only ever shows one editor at a time, so a module-level "current state"
 // holder is sufficient and avoids re-registering on every render).
 
-const ADD_TO_DICTIONARY_COMMAND = 'quorum.spellcheck.addToDictionary'
-const IGNORE_WORD_COMMAND = 'quorum.spellcheck.ignoreWord'
+const ADD_TO_DICTIONARY_COMMAND = 'folio.spellcheck.addToDictionary'
+const IGNORE_WORD_COMMAND = 'folio.spellcheck.ignoreWord'
 
 interface SpellController {
   issues: SpellIssue[]

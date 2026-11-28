@@ -257,7 +257,7 @@ code { font-family: var(--mono); }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand { display: inline-flex; align-items: center; gap: 9px; font-size: 16px; font-weight: 700; letter-spacing: -0.03em; color: var(--text); white-space: nowrap; }
 .brand:hover { text-decoration: none; }
-.brand img { width: 28px; height: 28px; border-radius: 7px; }
+.brand .logo { flex: none; width: 28px; height: 28px; border-radius: 7px; }
 .brand b { font-weight: inherit; }
 
 /* ── Sign-in ─────────────────────────────────────────────────────────────── */
@@ -410,6 +410,9 @@ code { font-family: var(--mono); }
 @keyframes fade    { from { opacity: 0; } to { opacity: 1; } }
 @keyframes fadeIn  { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @keyframes pop     { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes draw    { from { stroke-dashoffset: 1; } }
+.logo-stroke { stroke-dasharray: 1; animation: draw .6s cubic-bezier(.6, 0, .2, 1) both; }
+.logo-stroke-2 { animation-duration: .8s; animation-delay: .35s; }
 @keyframes shimmer { to { background-position: -200% 0; } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -493,3 +496,43 @@ a.btn:hover { text-decoration: none; }
   .page-main { padding: 16px; }
   .page-head .input { width: 100%; }
 }
+
+/* ── Sidebar: tabs, references panel, draggable files ────────────────────── */
+
+.side-tabs { overflow-x: auto; scrollbar-width: none; }
+.side-tabs::-webkit-scrollbar { display: none; }
+.side-count { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 4px; font-size: 10px; line-height: 15px; text-align: center; color: var(--subtext); background: var(--track); border-radius: 8px; }
+.side-tabs [aria-selected="true"] .side-count { color: var(--accent); background: var(--accent-soft); }
+
+.refs-panel { display: flex; flex-direction: column; gap: 18px; padding: 2px 2px 8px; }
+.refs-panel section { display: flex; flex-direction: column; gap: 6px; }
+.refs-label { display: flex; align-items: center; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--overlay); }
+.refs-select { height: 34px; font-size: 13px; padding-right: 6px; }
+.refs-sub { font-size: 11px; color: var(--overlay); line-height: 1.45; margin: 0; }
+.refs-actions { display: flex; gap: 6px; }
+.refs-actions .btn { height: 30px; font-size: 12px; }
+.refs-actions .btn-primary { flex: 1; }
+.refs-empty { font-size: 12px; color: var(--overlay); margin: 0; }
+.refs-list { list-style: none; margin: 0 -6px; padding: 0; display: flex; flex-direction: column; }
+.refs-list button { display: flex; flex-direction: column; width: 100%; padding: 6px; text-align: left; background: none; border: none; border-radius: var(--radius-sm); cursor: pointer; font: inherit; color: inherit; }
+.refs-list button:hover { background: var(--track); }
+.refs-list .t { font-size: 12px; font-weight: 550; color: var(--text); }
+.refs-list .m { font-size: 11px; color: var(--subtext); }
+.refs-sources { padding-top: 14px; border-top: 1px solid var(--line); }
+.refs-toggle { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+.refs-toggle input { accent-color: var(--accent); margin: 0; }
+.refs-toggle:has(input:disabled) { cursor: default; color: var(--subtext); }
+.refs-hint { font-size: 11px; color: var(--overlay); line-height: 1.5; margin: 0; }
+.refs-panel code, .refs-hint code { font-family: var(--mono); font-size: 10.5px; }
+
+.asset[draggable="true"] .pic { cursor: grab; }
+.asset[draggable="true"]:active .pic { cursor: grabbing; }
+.editor-drop-target { outline: 2px dashed var(--accent); outline-offset: -4px; }
+
+/* File-name dialog (rename, paste) */
+.asset-name-preview { display: flex; justify-content: center; align-items: center; height: 160px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 8px; background: repeating-conic-gradient(var(--field) 0% 25%, var(--surface) 0% 50%) 50% / 14px 14px; overflow: hidden; }
+.asset-name-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.asset-name-row { display: flex; align-items: center; gap: 6px; }
+.asset-name-row .input { flex: 1; min-width: 0; }
+.asset-name-ext { font-family: var(--mono); font-size: 13px; color: var(--subtext); }
+.asset .ren { right: 30px; }

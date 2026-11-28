@@ -13,63 +13,63 @@ import { me, byUser, access, MAX_CONTENT } from './common.js'
 export const documents = Router()
 const router = documents
 
-router.get('/docs', h((req, res) => {
+router.get('/docs', h(async (req, res) => {
   const view = req.query.view ?? 'mine'
   if (!isListView(view)) throw new HttpError(400, 'Unknown view')
-  res.json({ docs: listDocuments(me(req).id, view) })
+  res.json({ docs: await listDocuments(me(req).id, view) })
 }))
 
-router.post('/docs', rateLimit('create', 120, 3600_000, byUser), h((req, res) => {
+router.post('/docs', rateLimit('create', 120, 3600_000, byUser), h(async (req, res) => {
   const title = cleanTitle(typeof req.body.title === 'string' ? req.body.title : '')
   const content = typeof req.body.content === 'string' ? req.body.content : ''
   if (content.length > MAX_CONTENT) throw new HttpError(413, 'Document is too large')
-  const id = createDocument(me(req).id, title, content.replace(/\r\n/g, '\n'))
+  const id = await createDocument(me(req).id, title, content.replace(/\r\n/g, '\n'))
   res.status(201).json({ id })
 }))
 
-router.get('/docs/:id', h((req, res) => {
-  const { doc, role } = access(req)
-  markOpened(me(req).id, doc.id)
-  const { owner } = listMembers(doc)
-  res.json({ doc: { ...doc, role, starred: isStarred(me(req).id, doc.id), ownerName: (owner as User | undefined)?.name ?? '' } })
+router.get('/docs/:id', h(async (req, res) => {
+  const { doc, role } = await access(req)
+  await markOpened(me(req).id, doc.id)
+  const { owner } = await listMembers(doc)
+  res.json({ doc: { ...doc, role, starred: await isStarred(me(req).id, doc.id), ownerName: (owner as User | undefined)?.name ?? '' } })
 }))
 
 router.patch('/docs/:id', h(async (req, res) => {
   const body = req.body as { title?: unknown; starred?: unknown; trashed?: unknown; linkAccess?: unknown }
-  const { doc } = access(req)
+  const { doc } = await access(req)
 
-  if (body.starred !== undefined) starDocument(me(req).id, doc.id, body.starred === true)
+  if (body.starred !== undefined) await starDocument(me(req).id, doc.id, body.starred === true)
 
   if (body.title !== undefined) {
-    access(req, 'editor')
+    await access(req, 'editor')
     const title = cleanTitle(str(body.title, 'Title', 1, 200))
-    renameDocument(doc.id, title)
+    await renameDocument(doc.id, title)
     // Mirror into the shared document so everyone with it open sees the new title immediately.
     await editDocument(doc.id, me(req), y => y.getMap('settings').set('title', title))
   }
   if (body.linkAccess !== undefined) {
-    access(req, 'owner')
+    await access(req, 'owner')
     if (body.linkAccess !== 'none' && body.linkAccess !== 'viewer' && body.linkAccess !== 'editor') throw new HttpError(400, 'Invalid link access')
-    setLinkAccess(doc.id, body.linkAccess)
+    await setLinkAccess(doc.id, body.linkAccess)
     reauthorize(doc.id)
   }
   if (body.trashed !== undefined) {
-    access(req, 'owner')
-    trashDocument(doc.id, body.trashed === true)
+    await access(req, 'owner')
+    await trashDocument(doc.id, body.trashed === true)
     reauthorize(doc.id)
   }
   res.json({ ok: true })
 }))
 
-router.delete('/docs/:id', h((req, res) => {
-  const { doc } = access(req, 'owner')
+router.delete('/docs/:id', h(async (req, res) => {
+  const { doc } = await access(req, 'owner')
   reauthorize(doc.id)
-  deleteDocument(doc.id)
+  await deleteDocument(doc.id)
   touchAssets(doc.id)
   res.json({ ok: true })
 }))
 
-router.post('/docs/:id/copy', rateLimit('create', 120, 3600_000, byUser), h((req, res) => {
-  const { doc } = access(req)
-  res.status(201).json({ id: copyDocument(doc, me(req).id, readDocument(doc.id).state) })
+router.post('/docs/:id/copy', rateLimit('create', 120, 3600_000, byUser), h(async (req, res) => {
+  const { doc } = await access(req)
+  res.status(201).json({ id: await copyDocument(doc, me(req).id, (await readDocument(doc.id)).state) })
 }))

@@ -2,6 +2,7 @@ import { Server } from '@hocuspocus/server'
 import * as Y from 'yjs'
 import type { User } from './auth.js'
 import { ID_RE } from './db.js'
+import { normaliseStyle } from './citationStyles.js'
 import { getAccess, loadState, saveState, snapshotVersion, renameDocument, cleanTitle, type Role } from './documents.js'
 
 interface ConnectionContext { user?: User; role?: Role }
@@ -16,7 +17,7 @@ export const hocuspocus = Server.configure({
   async onConnect({ documentName, context, connection }) {
     const user = (context as ConnectionContext).user
     if (!user || !ID_RE.test(documentName)) throw new Error('Unauthorized')
-    const access = getAccess(user.id, documentName)
+    const access = await getAccess(user.id, documentName)
     if (!access) throw new Error('Forbidden')
     // Enforced by the server: updates from read-only connections are discarded.
     connection.readOnly = access.role === 'viewer'
@@ -24,35 +25,35 @@ export const hocuspocus = Server.configure({
   },
 
   async onLoadDocument({ document, documentName }) {
-    const state = loadState(documentName)
+    const state = await loadState(documentName)
     if (state) {
       try { Y.applyUpdate(document, state) }
-      catch (e) { console.warn(`[quorum] failed to load document ${documentName}:`, e) }
+      catch (e) { console.warn(`[folio] failed to load document ${documentName}:`, e) }
     }
     return document
   },
 
   async onStoreDocument({ document, documentName, context }) {
-    saveState(documentName, Y.encodeStateAsUpdate(document))
+    await saveState(documentName, Y.encodeStateAsUpdate(document))
     const title = document.getMap('settings').get('title')
-    if (typeof title === 'string') renameDocument(documentName, cleanTitle(title))
-    snapshotVersion(documentName, document.getText('content').toString(), (context as ConnectionContext)?.user?.name ?? 'Unknown')
+    if (typeof title === 'string') await renameDocument(documentName, cleanTitle(title))
+    await snapshotVersion(documentName, document.getText('content').toString(), (context as ConnectionContext)?.user?.name ?? 'Unknown')
   },
 })
 
 /** Current text and settings of a document, whether or not anyone has it open. */
-export function readDocument(docId: string): { content: string; citationStyle: 'numbered' | 'author-date'; useLibrary: boolean; state: Uint8Array | null } {
+export async function readDocument(docId: string): Promise<{ content: string; citationStyle: string; useLibrary: boolean; state: Uint8Array | null }> {
   const live = hocuspocus.documents.get(docId)
   const ydoc = live ?? new Y.Doc()
   let state: Uint8Array | null = null
   if (live) state = Y.encodeStateAsUpdate(live)
   else {
-    state = loadState(docId)
+    state = await loadState(docId)
     if (state) Y.applyUpdate(ydoc, state)
   }
   const result = {
     content: ydoc.getText('content').toString(),
-    citationStyle: ydoc.getMap('settings').get('citationStyle') === 'numbered' ? 'numbered' as const : 'author-date' as const,
+    citationStyle: normaliseStyle(ydoc.getMap('settings').get('citationStyle')),
     useLibrary: ydoc.getMap('settings').get('useLibrary') !== false,
     state,
   }

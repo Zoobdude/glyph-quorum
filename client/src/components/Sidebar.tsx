@@ -1,14 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react'
 import * as monaco from 'monaco-editor'
 import type { Comment, UserPresence, Change, CitationStyle } from '../hooks/useCollab'
+import { ReferencesPanel } from './ReferencesPanel'
+import { ASSET_DRAG_TYPE, imageMarkup, isImageName as isImage, renameReferences, splitExtension } from '../lib/assetDrag'
+import { AssetNameDialog } from './AssetNameDialog'
 import { CommentThread } from './CommentThread'
 import { ChangesList } from './ChangesList'
 import type { useAssets } from '../hooks/useAssets'
 import { assetUrl, formatSize } from '../lib/api'
-import { Icon } from './ui'
+import { Icon, toast } from './ui'
 import type { editor as MonacoEditor } from 'monaco-editor'
 
-type Tab = 'comments' | 'changes' | 'assets' | 'users'
+type Tab = 'comments' | 'changes' | 'refs' | 'assets' | 'users'
 
 interface Props {
   comments: Comment[]
@@ -31,9 +34,10 @@ interface Props {
   useLibrary: boolean
   onUseLibraryChange: (on: boolean) => void
   onCite: () => void
+  content: string
 }
 
-export function Sidebar({ comments, changes, trackChanges, users, ownName, ownColor, docId, editorRef, onAddComment, onResolveComment, onAcceptChange, onRejectChange, citationStyle, onCitationStyleChange, canEdit, assetStore, onAssetsChanged, useLibrary, onUseLibraryChange, onCite }: Props) {
+export function Sidebar({ comments, changes, trackChanges, users, ownName, ownColor, docId, editorRef, onAddComment, onResolveComment, onAcceptChange, onRejectChange, citationStyle, onCitationStyleChange, canEdit, assetStore, onAssetsChanged, useLibrary, onUseLibraryChange, onCite, content }: Props) {
   const [collapsed, setCollapsed] = useState(false)
   const [tab, setTab] = useState<Tab>('comments')
   const [draft, setDraft] = useState('')
@@ -43,19 +47,28 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
   const { assets, uploading, error: assetError, refresh } = assetStore
   const upload = async (files: FileList) => { await assetStore.upload(files); onAssetsChanged() }
   const remove = async (name: string) => { await assetStore.remove(name); onAssetsChanged() }
+  const [renaming, setRenaming] = useState<string | null>(null)
+
+  /** Rename on the server, then update every reference to it in the source. */
+  const rename = async (from: string, to: string) => {
+    await assetStore.rename(from, to)
+    const ed = editorRef.current
+    const updated = ed ? renameReferences(ed, from, to) : 0
+    onAssetsChanged()
+    toast(updated ? `Renamed, and updated ${updated} ${updated === 1 ? 'reference' : 'references'} in the document` : 'Renamed')
+  }
 
   /** Insert a reference to an uploaded file at the cursor. */
   const insertAsset = (name: string) => {
     const ed = editorRef.current
     const sel = ed?.getSelection()
     if (!ed || !sel || !canEdit) return
-    const text = /\.bib$/i.test(name) ? '' : `#image("${name}", width: 80%)`
-    if (!text) return
-    ed.executeEdits('insert-asset', [{ range: sel, text, forceMoveMarkers: true }])
+    if (!isImage(name)) return
+    ed.executeEdits('insert-asset', [{ range: sel, text: imageMarkup(name), forceMoveMarkers: true }])
     ed.focus()
   }
 
-  useEffect(() => { if (tab === 'assets') refresh() }, [tab, refresh])
+  useEffect(() => { if (tab === 'assets' || tab === 'refs') refresh() }, [tab, refresh])
 
   const addComment = () => {
     const ed = editorRef.current
@@ -84,11 +97,12 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
     ed.focus()
   }
 
-  const tabs: { id: Tab; label: string }[] = [
-    { id: 'comments', label: activeComments.length ? `Comments (${activeComments.length})` : 'Comments' },
-    { id: 'changes',  label: pendingChanges.length ? `Changes (${pendingChanges.length})` : 'Changes' },
+  const tabs: { id: Tab; label: string; title?: string; count?: number }[] = [
+    { id: 'comments', label: 'Comments', count: activeComments.length },
+    { id: 'changes',  label: 'Changes', count: pendingChanges.length },
+    { id: 'refs',     label: 'Refs', title: 'References and citation style' },
     { id: 'assets',   label: 'Files' },
-    { id: 'users',    label: `People (${users.length + 1})` },
+    { id: 'users',    label: 'People', count: users.length + 1 },
   ]
 
   if (collapsed) {
@@ -108,13 +122,16 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
   return (
     <div className="panel hide-narrow" style={{ flex: 'none', width: 'var(--sidebar-w)', flexDirection: 'column' }}>
       {/* Tab bar with collapse button */}
-      <div style={{ display: 'flex', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
+      <div className="side-tabs" role="tablist" style={{ display: 'flex', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
         {tabs.map(t => (
           <button
             key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            title={t.title}
             onClick={() => setTab(t.id)}
             style={{
-              padding: '11px 9px',
+              padding: '11px 7px',
               fontSize: 12,
               fontWeight: 600,
               whiteSpace: 'nowrap',
@@ -128,6 +145,7 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
             }}
           >
             {t.label}
+            {!!t.count && <span className="side-count">{t.count}</span>}
           </button>
         ))}
         <div style={{ flex: 1 }} />
@@ -236,66 +254,22 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
           />
         )}
 
+        {tab === 'refs' && (
+          <ReferencesPanel
+            content={content}
+            citationStyle={citationStyle}
+            onCitationStyleChange={onCitationStyleChange}
+            useLibrary={useLibrary}
+            onUseLibraryChange={onUseLibraryChange}
+            bibFiles={assets.filter(a => /\.bib$/i.test(a.name)).map(a => a.name)}
+            canEdit={canEdit}
+            onCite={onCite}
+            editorRef={editorRef}
+          />
+        )}
+
         {tab === 'assets' && (
           <>
-            {/* Citation style */}
-            <div style={{
-              padding: '10px 10px 9px',
-              borderRadius: 'var(--radius-sm)',
-              border: '1px solid var(--line)',
-              background: 'var(--surface)',
-            }}>
-              <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', color: 'var(--overlay)', marginBottom: 7 }}>
-                Citation style
-              </div>
-              <div style={{ display: 'flex', gap: 4 }}>
-                {([
-                  ['author-date', 'Author-Date'],
-                  ['numbered', 'Numbered'],
-                ] as const).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    onClick={() => onCitationStyleChange(mode)}
-                    style={{
-                      flex: 1,
-                      background: citationStyle === mode ? 'var(--accent-soft)' : 'var(--surface)',
-                      border: `1px solid ${citationStyle === mode ? 'var(--accent)' : 'var(--line)'}`,
-                      borderRadius: 'var(--radius-sm)',
-                      padding: '5px 0',
-                      fontSize: 11,
-                      fontWeight: citationStyle === mode ? 600 : 400,
-                      color: citationStyle === mode ? 'var(--accent)' : 'var(--subtext)',
-                      cursor: 'pointer',
-                      fontFamily: 'inherit',
-                      transition: 'all .1s',
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <p style={{ fontSize: 11, color: 'var(--overlay)', lineHeight: 1.5, marginTop: 8, marginBottom: 0 }}>
-                <code>@key</code> gives “Masson et al. (2021)”, <code>[@key]</code> gives “(Masson et al., 2021)”.
-              </p>
-
-              {/* Reference library: resolves keys without uploading a .bib file */}
-              <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--line)', fontSize: 12, cursor: canEdit ? 'pointer' : 'default' }}>
-                <input type="checkbox" checked={useLibrary} disabled={!canEdit} onChange={e => onUseLibraryChange(e.target.checked)} style={{ marginTop: 2, accentColor: 'var(--accent)' }} />
-                <span>
-                  <b style={{ fontWeight: 600 }}>Use reference library</b>
-                  <span style={{ display: 'block', color: 'var(--overlay)', fontSize: 11, lineHeight: 1.45 }}>
-                    Citations are looked up in the libraries of this document’s owner and editors. A .bib file uploaded here takes priority.
-                  </span>
-                </span>
-              </label>
-              {canEdit && (
-                <div style={{ display: 'flex', gap: 6, marginTop: 10 }}>
-                  <button className="btn" style={{ flex: 1, height: 28, fontSize: 12 }} onClick={onCite}><Icon name="quote" size={14} />Insert citation</button>
-                  <a className="btn" style={{ height: 28, fontSize: 12 }} href="/references" target="_blank" rel="noopener">Library</a>
-                </div>
-              )}
-            </div>
-
             {/* Drop zone / upload button */}
             {canEdit && <div
               onClick={() => fileInputRef.current?.click()}
@@ -319,7 +293,7 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
                 transition: 'border-color .1s, background .1s',
               }}
             >
-              {uploading ? 'Uploading…' : 'Click or drop images or a .bib file here'}
+              {uploading ? 'Uploading…' : 'Click or drop images or a .bib file to upload'}
             </div>}
             <input
               ref={fileInputRef}
@@ -336,10 +310,11 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
             )}
 
             {/* Usage hint */}
-            <p style={{ fontSize: 11, color: 'var(--overlay)', lineHeight: 1.5 }}>
-              Reference an image in Typst:{' '}
-              <code style={{ fontFamily: 'monospace', fontSize: 10 }}>image("filename.png")</code>
-            </p>
+            {canEdit && assets.some(a => isImage(a.name)) && (
+              <p style={{ fontSize: 11, color: 'var(--overlay)', lineHeight: 1.5 }}>
+                Drag an image into the editor, or click it to insert at the cursor.
+              </p>
+            )}
 
             {/* Asset list */}
             {assets.length === 0 && !uploading && (
@@ -349,12 +324,18 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
             )}
             <div className="asset-grid">
               {assets.map(a => {
-                const isImage = /\.(png|jpe?g|gif|webp|svg)$/i.test(a.name)
+                const image = isImage(a.name)
+                const draggable = image && canEdit
                 return (
-                  <div key={a.name} className="asset">
-                    <button className="pic" disabled={!canEdit || !isImage} title={isImage && canEdit ? 'Insert into document at cursor' : a.name} onClick={() => insertAsset(a.name)}>
-                      {isImage
-                        ? <img src={assetUrl(docId, a.name, a.modified)} alt="" loading="lazy" decoding="async" />
+                  <div key={a.name} className="asset" draggable={draggable}
+                    onDragStart={draggable ? e => {
+                      e.dataTransfer.effectAllowed = 'copy'
+                      e.dataTransfer.setData(ASSET_DRAG_TYPE, a.name)
+                      e.dataTransfer.setData('text/plain', imageMarkup(a.name))
+                    } : undefined}>
+                    <button className="pic" disabled={!draggable} title={draggable ? 'Drag into the document, or click to insert at the cursor' : a.name} onClick={() => insertAsset(a.name)}>
+                      {image
+                        ? <img src={assetUrl(docId, a.name, a.modified)} alt="" loading="lazy" decoding="async" draggable={false} />
                         : <Icon name={/\.bib$/i.test(a.name) ? 'book' : 'file'} size={28} />}
                     </button>
                     <div className="meta">
@@ -363,11 +344,20 @@ export function Sidebar({ comments, changes, trackChanges, users, ownName, ownCo
                         {formatSize(a.size)} · <a href={`${assetUrl(docId, a.name)}?download`} download={a.name}>Download</a>
                       </div>
                     </div>
+                    {canEdit && <button className="icon-btn x ren" onClick={() => setRenaming(a.name)} aria-label={`Rename ${a.name}`} title="Rename file"><Icon name="edit" size={13} /></button>}
                     {canEdit && <button className="icon-btn x" onClick={() => remove(a.name)} aria-label={`Delete ${a.name}`} title="Delete file"><Icon name="x" size={14} /></button>}
                   </div>
                 )
               })}
             </div>
+            {renaming && (() => {
+              const [base, ext] = splitExtension(renaming)
+              return <AssetNameDialog title="Rename file" action="Rename" initial={base} extension={ext}
+                previewUrl={isImage(renaming) ? assetUrl(docId, renaming) : undefined}
+                taken={assets.map(a => a.name).filter(n => n !== renaming)}
+                note="References to this file in the document are updated too."
+                onSubmit={to => rename(renaming, to)} onClose={() => setRenaming(null)} />
+            })()}
           </>
         )}
 

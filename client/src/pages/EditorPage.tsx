@@ -7,6 +7,9 @@ import { Sidebar } from '../components/Sidebar'
 import { ShareDialog } from '../components/ShareDialog'
 import { VersionHistory } from '../components/VersionHistory'
 import { CitePicker } from '../components/CitePicker'
+import { AssetNameDialog } from '../components/AssetNameDialog'
+import { imageMarkup } from '../lib/assetDrag'
+import * as monaco from 'monaco-editor'
 import { Confirm, toast, toastError } from '../components/ui'
 import { useCollab } from '../hooks/useCollab'
 import { useCompiler } from '../hooks/useCompiler'
@@ -72,6 +75,41 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   // Wait for the first sync before compiling, so an empty placeholder is never rendered.
   const { pdfBytes, error, isCompiling, recompile } = useCompiler(content, doc.id, collab.citationStyle, collab.useLibrary, collab.synced)
   const assetStore = useAssets(doc.id)
+  const [pasted, setPasted] = useState<{ file: File; url: string; extension: string; where: MonacoEditor.IEditorDecorationsCollection } | null>(null)
+
+  /** A pasted image: remember where the cursor was (tracked through other people's edits) and ask for a name. */
+  const onPasteImage = useCallback((file: File) => {
+    const ed = editorRef.current
+    const sel = ed?.getSelection()
+    if (!ed || !sel) return
+    const extension = { 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/svg+xml': '.svg' }[file.type] ?? '.png'
+    const where = ed.createDecorationsCollection([{ range: sel, options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges } }])
+    assetStore.refresh()
+    setPasted({ file, url: URL.createObjectURL(file), extension, where })
+  }, [assetStore])
+
+  const closePasted = useCallback(() => {
+    setPasted(p => { if (p) { URL.revokeObjectURL(p.url); p.where.clear() } return null })
+    setTimeout(() => editorRef.current?.focus(), 0)
+  }, [])
+
+  const savePasted = useCallback(async (name: string) => {
+    if (!pasted) return
+    const stored = await assetStore.create(pasted.file, name)
+    const ed = editorRef.current
+    const range = pasted.where.getRange(0)
+    if (ed && range) {
+      ed.pushUndoStop()
+      ed.executeEdits('paste-image', [{ range, text: imageMarkup(stored), forceMoveMarkers: true }])
+      ed.pushUndoStop()
+    }
+    recompile()
+  }, [pasted, assetStore, recompile])
+
+  const defaultPasteName = () => {
+    const d = new Date(), p = (n: number) => String(n).padStart(2, '0')
+    return `image-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+  }
 
   const title = collab.title ?? doc.title
   useEffect(() => { document.title = `${title} – ${APP_NAME}` }, [title])
@@ -192,6 +230,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
             dictionary={collab.dictionary}
             onAddToDictionary={collab.addToDictionary}
             readOnly={!canEdit}
+            onPasteImage={canEdit ? onPasteImage : undefined}
           />
           <div className="panel-foot">
             <button className="icon-btn" onClick={() => setFontSize(s => Math.max(10, s - 1))} aria-label="Smaller text">−</button>
@@ -227,12 +266,19 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
           useLibrary={collab.useLibrary}
           onUseLibraryChange={collab.setUseLibrary}
           onCite={() => setDialog('cite')}
+          content={content}
         />
       </div>
 
       {dialog === 'share' && (
         <ShareDialog doc={{ id: doc.id, title }} canManage={doc.role === 'owner'}
           onClose={() => { setDialog(null); api<{ doc: DocMeta }>(`/docs/${doc.id}`).then(r => setDoc(r.doc)).catch(() => {}) }} />
+      )}
+      {pasted && (
+        <AssetNameDialog title="Paste image" action="Upload and insert" initial={defaultPasteName()} extension={pasted.extension}
+          previewUrl={pasted.url} taken={assetStore.assets.map(a => a.name)}
+          note="Saved to this document's files and inserted at the cursor."
+          onSubmit={savePasted} onClose={closePasted} />
       )}
       {dialog === 'cite' && <CitePicker onClose={() => setDialog(null)} onInsert={insertText} />}
       {dialog === 'history' && <VersionHistory docId={doc.id} canRestore={canEdit} onClose={() => setDialog(null)} />}

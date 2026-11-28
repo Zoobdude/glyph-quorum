@@ -62,5 +62,21 @@ export function useAssets(docId: string) {
     }
   }, [docId, refresh])
 
-  return { assets, uploading, error, refresh, upload, remove }
+  /** Upload one file under a new name, refusing to replace an existing file. Throws on failure. */
+  const create = useCallback(async (file: File, name: string): Promise<string> => {
+    if (!ALLOWED.test(name)) throw new Error('Unsupported file type')
+    if (file.size > MAX_BYTES) throw new Error('That file is larger than 20 MB')
+    try { await api(`/docs/${docId}/assets/${encodeURIComponent(name)}?create`, { method: 'PUT', raw: file }) }
+    finally { await refresh() }
+    return name
+  }, [docId, refresh])
+
+  /** Rename a file on the server. Throws on failure so the caller can show the reason. */
+  const rename = useCallback(async (from: string, to: string): Promise<string> => {
+    const r = await api<{ name: string }>(`/docs/${docId}/assets/${encodeURIComponent(from)}/rename`, { body: { to } })
+    await refresh()
+    return r.name
+  }, [docId, refresh])
+
+  return { assets, uploading, error, refresh, upload, create, remove, rename }
 }

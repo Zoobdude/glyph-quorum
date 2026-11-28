@@ -8,6 +8,7 @@ import { buildMonacoTheme } from '../lib/tokenColors'
 import { useTheme } from '../lib/theme'
 import { filterCommands, type SlashCommand } from '../lib/slashCommands'
 import { SlashCommandPalette } from './SlashCommandPalette'
+import { ASSET_DRAG_TYPE, imageMarkup } from '../lib/assetDrag'
 import type { Comment, Change } from '../hooks/useCollab'
 import { loadSpellChecker, findSpellIssues, registerSpellCodeActions, updateSpellController, type SpellChecker, type SpellIssue } from '../lib/spellcheck'
 
@@ -16,8 +17,8 @@ import { loadSpellChecker, findSpellIssues, registerSpellCodeActions, updateSpel
 loader.config({ monaco })
 
 registerTypstLanguage(monaco)
-monaco.editor.defineTheme('quorum-typst', buildMonacoTheme({}))
-monaco.editor.defineTheme('quorum-typst-dark', buildMonacoTheme({}, true))
+monaco.editor.defineTheme('folio-typst', buildMonacoTheme({}))
+monaco.editor.defineTheme('folio-typst-dark', buildMonacoTheme({}, true))
 registerSpellCodeActions()
 // Monaco measures glyph widths once; re-measure when the bundled editor font finishes loading.
 document.fonts?.ready.then(() => monaco.editor.remeasureFonts())
@@ -42,11 +43,13 @@ interface Props {
   dictionary: string[]
   onAddToDictionary: (word: string) => void
   readOnly?: boolean
+  /** An image was pasted into the editor; the editor's selection at that moment is where it belongs. */
+  onPasteImage?: (file: File) => void
 }
 
-export function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false }: Props) {
+export function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false, onPasteImage }: Props) {
   const editorRef      = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
-  const themeName      = useTheme().theme === 'dark' ? 'quorum-typst-dark' : 'quorum-typst'
+  const themeName      = useTheme().theme === 'dark' ? 'folio-typst-dark' : 'folio-typst'
   const themeNameRef   = useRef(themeName)
   themeNameRef.current = themeName
   const containerRef   = useRef<HTMLDivElement>(null)
@@ -229,10 +232,10 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
 
     const active = comments.filter(c => !c.resolved)
 
-    let styleEl = document.getElementById('quorum-comment-styles') as HTMLStyleElement | null
+    let styleEl = document.getElementById('folio-comment-styles') as HTMLStyleElement | null
     if (!styleEl) {
       styleEl = document.createElement('style')
-      styleEl.id = 'quorum-comment-styles'
+      styleEl.id = 'folio-comment-styles'
       document.head.appendChild(styleEl)
     }
     styleEl.textContent = active
@@ -258,10 +261,10 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
     const model = ed?.getModel()
     if (!ed || !model) return
 
-    let styleEl = document.getElementById('quorum-change-styles') as HTMLStyleElement | null
+    let styleEl = document.getElementById('folio-change-styles') as HTMLStyleElement | null
     if (!styleEl) {
       styleEl = document.createElement('style')
-      styleEl.id = 'quorum-change-styles'
+      styleEl.id = 'folio-change-styles'
       document.head.appendChild(styleEl)
     }
     const pending = changes.filter(c => c.status === 'pending' && c.startOffset !== undefined && c.endOffset !== undefined)
@@ -337,6 +340,85 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
   }, [])
 
   useEffect(() => () => { if (spellTimerRef.current) clearTimeout(spellTimerRef.current) }, [])
+
+  // Pasted images (screenshots, copied pictures): hand them to the page to name and upload.
+  // Capture phase, so Monaco never sees the paste and inserts nothing itself.
+  const onPasteImageRef = useRef(onPasteImage)
+  onPasteImageRef.current = onPasteImage
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const paste = (e: ClipboardEvent) => {
+      const ed = editorRef.current
+      if (!onPasteImageRef.current || !ed || ed.getOption(monaco.editor.EditorOption.readOnly)) return
+      const file = Array.from(e.clipboardData?.files ?? []).find(f => /^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(f.type))
+      if (!file) return
+      e.preventDefault()
+      e.stopPropagation()
+      onPasteImageRef.current(file)
+    }
+    el.addEventListener('paste', paste, true)
+    return () => el.removeEventListener('paste', paste, true)
+  }, [])
+
+  // Images dragged from the Files tab: insert #image(...) where they are dropped.
+  // Handled in the capture phase so Monaco's own drop handling never sees these drags.
+  // While dragging, the editor's caret follows the pointer; it is put back if the drag leaves.
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    let saved: monaco.Selection | null = null
+    const isAsset = (e: DragEvent) => !!e.dataTransfer?.types.includes(ASSET_DRAG_TYPE)
+    const target = (e: DragEvent) => editorRef.current?.getTargetAtClientPoint(e.clientX, e.clientY)?.position ?? null
+    const editable = () => {
+      const ed = editorRef.current
+      return ed && !ed.getOption(monaco.editor.EditorOption.readOnly) ? ed : null
+    }
+    const end = () => { saved = null; el.classList.remove('editor-drop-target') }
+    const over = (e: DragEvent) => {
+      if (!isAsset(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      const ed = editable()
+      if (!ed) { e.dataTransfer!.dropEffect = 'none'; return }
+      e.dataTransfer!.dropEffect = 'copy'
+      if (!saved) { saved = ed.getSelection(); el.classList.add('editor-drop-target') }
+      const pos = target(e)
+      if (pos) { ed.setPosition(pos); if (!ed.hasTextFocus()) ed.focus() }
+    }
+    const leave = (e: DragEvent) => {
+      if (!isAsset(e) || !saved) return
+      // relatedTarget is unreliable during drags; check whether the pointer actually left the editor.
+      const r = el.getBoundingClientRect()
+      if (e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom) return
+      editorRef.current?.setSelection(saved)
+      end()
+    }
+    const drop = (e: DragEvent) => {
+      if (!isAsset(e)) return
+      e.preventDefault()
+      e.stopPropagation()
+      end()
+      const ed = editable()
+      const name = e.dataTransfer!.getData(ASSET_DRAG_TYPE)
+      const pos = target(e) ?? ed?.getPosition()
+      if (!ed || !name || !pos) return
+      const text = imageMarkup(name)
+      ed.pushUndoStop()
+      ed.executeEdits('drop-asset', [{ range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column), text, forceMoveMarkers: true }])
+      ed.pushUndoStop()
+      ed.setPosition({ lineNumber: pos.lineNumber, column: pos.column + text.length })
+      ed.focus()
+    }
+    el.addEventListener('dragover', over, true)
+    el.addEventListener('dragleave', leave, true)
+    el.addEventListener('drop', drop, true)
+    return () => {
+      el.removeEventListener('dragover', over, true)
+      el.removeEventListener('dragleave', leave, true)
+      el.removeEventListener('drop', drop, true)
+    }
+  }, [])
 
   return (
     <div

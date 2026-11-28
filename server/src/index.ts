@@ -1,14 +1,15 @@
 import express, { type ErrorRequestHandler } from 'express'
-import { createServer } from 'http'
+import { createServer, type IncomingMessage } from 'http'
+import type { Duplex } from 'stream'
 import { WebSocketServer } from 'ws'
 import { join } from 'path'
 import { existsSync } from 'fs'
 import { hocuspocus } from './hocuspocus.js'
 import { api } from './routes/index.js'
 import { userFromRequest, trackSocket } from './auth.js'
-import { announceSetup } from './settings.js'
 import { securityHeaders, requireSameOrigin, isSameOrigin, HttpError, allow } from './security.js'
-import { db } from './db.js'
+import { db, initDatabase, describeDatabase } from './db.js'
+import { loadSettings } from './settings.js'
 
 const PORT = Number(process.env.PORT ?? 3000)
 const CLIENT_DIST = join(__dirname, '..', '..', 'client', 'dist')
@@ -37,7 +38,7 @@ const onError: ErrorRequestHandler = (err, _req, res, _next) => {
   if (res.headersSent) { res.end(); return }
   if (err instanceof HttpError) { res.status(err.status).json({ error: err.message }); return }
   const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 500 ? err.status : 500
-  if (status === 500) console.error('[quorum] request failed:', err)
+  if (status === 500) console.error('[folio] request failed:', err)
   const message = status === 413 ? 'That upload is too large' : status === 500 ? 'Something went wrong' : 'Bad request'
   res.status(status).json({ error: message })
 }
@@ -50,12 +51,19 @@ const httpServer = createServer(app)
 const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 })
 
 httpServer.on('upgrade', (request, socket, head) => {
+  upgrade(request, socket, head).catch(e => {
+    console.error('[folio] WebSocket upgrade failed:', e)
+    socket.end('HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\n\r\n')
+  })
+})
+
+async function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
   const reject = (status: string) => { socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`) }
 
   if (!request.url?.startsWith('/ws')) { reject('404 Not Found'); return }
   // Browsers do not apply the same-origin policy to WebSockets, so check Origin ourselves.
   if (!isSameOrigin(request)) { reject('403 Forbidden'); return }
-  const user = userFromRequest(request)
+  const user = await userFromRequest(request)
   if (!user) { reject('401 Unauthorized'); return }
   if (!allow(`ws:${user.id}`, 120, 60_000)) { reject('429 Too Many Requests'); return }
 
@@ -64,13 +72,21 @@ httpServer.on('upgrade', (request, socket, head) => {
     trackSocket(user.id, ws) // lets an admin cut this connection if the account is disabled
     hocuspocus.handleConnection(ws as any, request, { user })
   })
-})
+}
 
-httpServer.listen(PORT, () => {
-  console.log(`\n  Ligature server running`)
-  console.log(`  ➜  HTTP  http://localhost:${PORT}`)
-  console.log(`  ➜  WS    ws://localhost:${PORT}/ws\n`)
-  announceSetup()
+async function start() {
+  await initDatabase()
+  await loadSettings()
+  httpServer.listen(PORT, () => {
+    console.log(`\n  Folio server running`)
+    console.log(`  ➜  HTTP  http://localhost:${PORT}`)
+    console.log(`  ➜  WS    ws://localhost:${PORT}/ws`)
+    console.log(`  ➜  DB    ${describeDatabase()}\n`)
+  })
+}
+start().catch(e => {
+  console.error('[folio] could not start:', e)
+  process.exit(1)
 })
 
 // Flush open documents to disk before exiting.
@@ -80,7 +96,7 @@ async function shutdown() {
   stopping = true
   httpServer.close()
   try { await hocuspocus.destroy() } catch {}
-  db.close()
+  try { await db.$disconnect() } catch {}
   process.exit(0)
 }
 process.on('SIGTERM', shutdown)

@@ -1,0 +1,188 @@
+// Folio's data model. This one file describes both supported databases:
+// scripts/prisma.mjs generates a SQLite client from it as written, and a
+// PostgreSQL client from a copy with the provider and output swapped.
+//
+// Table and column names are mapped onto the names the database has always
+// used, so databases created by earlier releases work unchanged.
+//
+// Changing the schema? Also add a migration for each database under
+// src/migrations/ (see src/migrations/README.md).
+//
+// Timestamps are milliseconds since the epoch (BigInt), as they always have been.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/sqlite"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id           String  @id
+  /// Always stored in lower case.
+  email        String  @unique
+  name         String
+  color        String
+  role         String  @default("user")
+  passwordHash String  @map("password_hash")
+  createdAt    BigInt  @map("created_at")
+  disabledAt   BigInt? @map("disabled_at")
+  lastLoginAt  BigInt? @map("last_login_at")
+
+  sessions    Session[]
+  documents   Document[]
+  memberships DocMember[]
+  docState    DocUser[]
+  invites     Invite[]
+  refs        Ref[]
+
+  @@map("users")
+}
+
+model Session {
+  tokenHash String @id @map("token_hash")
+  userId    String @map("user_id")
+  createdAt BigInt @map("created_at")
+  expiresAt BigInt @map("expires_at")
+  user      User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "sessions_user")
+  @@map("sessions")
+}
+
+model Document {
+  id         String  @id
+  ownerId    String  @map("owner_id")
+  title      String
+  linkAccess String  @default("none") @map("link_access")
+  createdAt  BigInt  @map("created_at")
+  updatedAt  BigInt  @map("updated_at")
+  trashedAt  BigInt? @map("trashed_at")
+  owner      User    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  state    DocState?
+  thumb    DocThumb?
+  members  DocMember[]
+  userData DocUser[]
+  versions DocVersion[]
+
+  @@index([ownerId, updatedAt], map: "documents_owner")
+  @@map("documents")
+}
+
+/// Blobs live in their own tables so listing queries never touch them.
+model DocState {
+  docId    String   @id @map("doc_id")
+  state    Bytes
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@map("doc_state")
+}
+
+model DocThumb {
+  docId    String   @id @map("doc_id")
+  version  BigInt
+  png      Bytes?
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@map("doc_thumbs")
+}
+
+model DocMember {
+  docId    String   @map("doc_id")
+  userId   String   @map("user_id")
+  role     String
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([docId, userId])
+  @@index([userId], map: "doc_members_user")
+  @@map("doc_members")
+}
+
+/// Per-user state for a document: starred flag and when it was last opened.
+model DocUser {
+  userId   String   @map("user_id")
+  docId    String   @map("doc_id")
+  starred  Boolean  @default(false)
+  openedAt BigInt?  @map("opened_at")
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  document Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@id([userId, docId])
+  @@map("doc_user")
+}
+
+model DocVersion {
+  id        Int      @id @default(autoincrement())
+  docId     String   @map("doc_id")
+  createdAt BigInt   @map("created_at")
+  author    String
+  content   String
+  document  Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+
+  @@index([docId, createdAt], map: "doc_versions_doc")
+  @@map("doc_versions")
+}
+
+model Setting {
+  key   String @id
+  value String
+
+  @@map("settings")
+}
+
+model Invite {
+  tokenHash String  @id @map("token_hash")
+  id        String  @unique
+  /// Lower case, when the invite is for one address.
+  email     String?
+  role      String  @default("user")
+  createdBy String? @map("created_by")
+  createdAt BigInt  @map("created_at")
+  expiresAt BigInt  @map("expires_at")
+  maxUses   Int     @default(1) @map("max_uses")
+  uses      Int     @default(0)
+  revokedAt BigInt? @map("revoked_at")
+  creator   User?   @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@map("invites")
+}
+
+/// Each user's personal reference library (document independent).
+model Ref {
+  id        String @id
+  ownerId   String @map("owner_id")
+  citeKey   String @map("cite_key")
+  type      String
+  /// JSON object of BibTeX fields.
+  fields    String
+  createdAt BigInt @map("created_at")
+  updatedAt BigInt @map("updated_at")
+  owner     User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, citeKey])
+  @@map("refs")
+}
+
+model AuditEntry {
+  id        Int     @id @default(autoincrement())
+  at        BigInt
+  actorId   String? @map("actor_id")
+  actorName String  @map("actor_name")
+  action    String
+  detail    String  @default("")
+
+  @@map("audit_log")
+}
+
+/// Which migrations in src/migrations/ have been applied. Written only by the migration runner.
+model SchemaMigration {
+  id        String @id
+  appliedAt BigInt @map("applied_at")
+
+  @@map("schema_migrations")
+}

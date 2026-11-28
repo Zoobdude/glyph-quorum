@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { UserPresence } from '../hooks/useCollab'
 import type { DocMeta } from '../lib/api'
 import { Link } from 'react-router-dom'
-import { LOGO_URL } from '../lib/brand'
+import { Logo } from './Logo'
 import { AccountMenu } from '../auth'
 import { Avatar, Icon, MenuButton, MenuItem } from './ui'
 
@@ -53,7 +53,7 @@ export function Toolbar(p: Props) {
 
   return (
     <header className="ed-top">
-      <Link to="/" className="brand" title="All documents" aria-label="Back to all documents"><img src={LOGO_URL} alt="" /></Link>
+      <Link to="/" className="brand" title="All documents" aria-label="Back to all documents"><Logo /></Link>
 
       <div className="ed-left">
         <input

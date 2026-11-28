@@ -1,7 +1,8 @@
 import { scrypt, randomBytes, timingSafeEqual, createHash } from 'crypto'
 import type { IncomingMessage } from 'http'
 import type { Request, Response, NextFunction } from 'express'
-import { db, newId } from './db.js'
+import { db, newId, now, ms, isUniqueViolation, type Tx } from './db.js'
+import { HttpError } from './security.js'
 
 export interface User {
   id: string
@@ -53,23 +54,16 @@ export async function fakeVerify(password: string): Promise<void> {
 
 // ── Sessions (opaque random token in an HttpOnly cookie; only its hash is stored) ──
 
-export const SESSION_COOKIE = 'gq_session'
+export const SESSION_COOKIE = 'folio_session'
 const SESSION_TTL = 30 * 24 * 3600 * 1000
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
-const insertSession = db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
-const selectSession = db.prepare(`
-  SELECT u.id, u.email, u.name, u.color, u.role, s.expires_at AS expiresAt
-  FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND u.disabled_at IS NULL`)
-const extendSession = db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?')
-const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?')
-const deleteOtherSessions = db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?')
-const deleteUserSessions = db.prepare('DELETE FROM sessions WHERE user_id = ?')
-const touchLogin = db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?')
-const purgeSessions = db.prepare('DELETE FROM sessions WHERE expires_at < ?')
-
-setInterval(() => purgeSessions.run(Date.now()), 3600_000).unref()
+async function purgeSessions() {
+  try { await db.session.deleteMany({ where: { expiresAt: { lt: now() } } }) }
+  catch (e) { console.warn('[folio] could not purge expired sessions:', e) }
+}
+setInterval(purgeSessions, 3600_000).unref()
 
 function setCookie(req: Request, res: Response, token: string, maxAgeMs: number) {
   res.cookie(SESSION_COOKIE, token, {
@@ -81,21 +75,23 @@ function setCookie(req: Request, res: Response, token: string, maxAgeMs: number)
   })
 }
 
-export function startSession(req: Request, res: Response, userId: string): void {
+export async function startSession(req: Request, res: Response, userId: string): Promise<void> {
   const token = randomBytes(32).toString('base64url')
-  const now = Date.now()
-  insertSession.run(sha256(token), userId, now, now + SESSION_TTL)
-  touchLogin.run(now, userId)
+  const at = Date.now()
+  await db.$transaction([
+    db.session.create({ data: { tokenHash: sha256(token), userId, createdAt: BigInt(at), expiresAt: BigInt(at + SESSION_TTL) } }),
+    db.user.update({ where: { id: userId }, data: { lastLoginAt: BigInt(at) } }),
+  ])
   setCookie(req, res, token, SESSION_TTL)
 }
 
-export function endSession(req: Request, res: Response): void {
-  if (req.sessionHash) deleteSession.run(req.sessionHash)
+export async function endSession(req: Request, res: Response): Promise<void> {
+  if (req.sessionHash) await db.session.deleteMany({ where: { tokenHash: req.sessionHash } })
   res.clearCookie(SESSION_COOKIE, { path: '/' })
 }
 
-export function endOtherSessions(userId: string, keepHash: string): void {
-  deleteOtherSessions.run(userId, keepHash)
+export async function endOtherSessions(userId: string, keepHash: string): Promise<void> {
+  await db.session.deleteMany({ where: { userId, tokenHash: { not: keepHash } } })
 }
 
 // ── Live connections per user ────────────────────────────────────────────────
@@ -111,8 +107,8 @@ export function trackSocket(userId: string, ws: { close(code?: number, reason?: 
 }
 
 /** Sign a user out everywhere: delete every session and close every live editing connection. */
-export function signOutEverywhere(userId: string): void {
-  deleteUserSessions.run(userId)
+export async function signOutEverywhere(userId: string): Promise<void> {
+  await db.session.deleteMany({ where: { userId } })
   for (const ws of sockets.get(userId) ?? []) ws.close(4401, 'Signed out')
 }
 
@@ -129,34 +125,38 @@ function readCookie(header: string | undefined, name: string): string | null {
 
 interface SessionLookup { user: User; hash: string; expiresAt: number; token: string }
 
-function lookupSession(cookieHeader: string | undefined): SessionLookup | null {
+const USER_FIELDS = { id: true, email: true, name: true, color: true, role: true } as const
+const toUser = (u: { id: string; email: string; name: string; color: string; role: string }): User =>
+  ({ id: u.id, email: u.email, name: u.name, color: u.color, role: u.role as User['role'] })
+
+async function lookupSession(cookieHeader: string | undefined): Promise<SessionLookup | null> {
   const token = readCookie(cookieHeader, SESSION_COOKIE)
   if (!token || token.length > 100) return null
   const hash = sha256(token)
-  const row = selectSession.get(hash) as (User & { expiresAt: number }) | undefined
-  if (!row || row.expiresAt < Date.now()) return null
-  const { expiresAt, ...user } = row
-  return { user, hash, expiresAt, token }
+  const row = await db.session.findUnique({ where: { tokenHash: hash }, select: { expiresAt: true, user: { select: { ...USER_FIELDS, disabledAt: true } } } })
+  if (!row || row.user.disabledAt !== null || ms(row.expiresAt) < Date.now()) return null
+  return { user: toUser(row.user), hash, expiresAt: ms(row.expiresAt), token }
 }
 
 /** Resolve the signed-in user for a raw HTTP request (used for WebSocket upgrades). */
-export function userFromRequest(req: IncomingMessage): User | null {
-  return lookupSession(req.headers.cookie)?.user ?? null
+export async function userFromRequest(req: IncomingMessage): Promise<User | null> {
+  return (await lookupSession(req.headers.cookie))?.user ?? null
 }
 
 /** Express middleware: attaches req.user when a valid session cookie is present. */
 export function authenticate(req: Request, res: Response, next: NextFunction): void {
-  const session = lookupSession(req.headers.cookie)
-  if (session) {
-    req.user = session.user
-    req.sessionHash = session.hash
-    // Sliding expiry: renew once less than half the lifetime remains.
-    if (session.expiresAt - Date.now() < SESSION_TTL / 2) {
-      extendSession.run(Date.now() + SESSION_TTL, session.hash)
-      setCookie(req, res, session.token, SESSION_TTL)
+  lookupSession(req.headers.cookie).then(async session => {
+    if (session) {
+      req.user = session.user
+      req.sessionHash = session.hash
+      // Sliding expiry: renew once less than half the lifetime remains.
+      if (session.expiresAt - Date.now() < SESSION_TTL / 2) {
+        await db.session.updateMany({ where: { tokenHash: session.hash }, data: { expiresAt: BigInt(Date.now() + SESSION_TTL) } })
+        setCookie(req, res, session.token, SESSION_TTL)
+      }
     }
-  }
-  next()
+    next()
+  }, next)
 }
 
 export function requireUser(req: Request, res: Response, next: NextFunction): void {
@@ -172,43 +172,44 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
 
 // ── Users ────────────────────────────────────────────────────────────────────
 
-const insertUser = db.prepare('INSERT INTO users (id, email, name, color, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-const selectUserByEmail = db.prepare(`SELECT id, email, name, color, role, password_hash AS passwordHash, disabled_at AS disabledAt
-  FROM users WHERE email = ?`)
-const selectUserHash = db.prepare('SELECT password_hash AS passwordHash FROM users WHERE id = ?')
-const countUsers = db.prepare('SELECT COUNT(*) AS n FROM users')
-const updateProfile = db.prepare('UPDATE users SET name = ?, color = ? WHERE id = ?')
-const updatePassword = db.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+export const userCount = (): Promise<number> => db.user.count()
 
-export const userCount = (): number => (countUsers.get() as { n: number }).n
+export type UserWithSecret = User & { passwordHash: string; disabledAt: number | null }
 
-export function findUserByEmail(email: string): (User & { passwordHash: string; disabledAt: number | null }) | undefined {
-  return selectUserByEmail.get(email) as (User & { passwordHash: string; disabledAt: number | null }) | undefined
+/** Emails are stored in lower case; look them up the same way. */
+export async function findUserByEmail(email: string): Promise<UserWithSecret | undefined> {
+  const u = await db.user.findUnique({ where: { email: email.toLowerCase() }, select: { ...USER_FIELDS, passwordHash: true, disabledAt: true } })
+  return u ? { ...toUser(u), passwordHash: u.passwordHash, disabledAt: u.disabledAt === null ? null : ms(u.disabledAt) } : undefined
 }
 
 /**
  * Create an account. `guard` runs inside the same transaction as the insert, so a
  * precondition (e.g. "no accounts exist yet") cannot be raced by a concurrent request.
  */
-export async function createUser(email: string, name: string, password: string, role: User['role'] = 'user', guard?: () => void): Promise<User> {
-  const user: User = { id: newId(), email, name, role, color: USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)] }
-  const hash = await hashPassword(password)
-  db.transaction(() => {
-    guard?.()
-    insertUser.run(user.id, user.email, user.name, user.color, user.role, hash, Date.now())
-  })()
+export async function createUser(email: string, name: string, password: string, role: User['role'] = 'user', guard?: (tx: Tx) => Promise<void>): Promise<User> {
+  const user: User = { id: newId(), email: email.toLowerCase(), name, role, color: USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)] }
+  const passwordHash = await hashPassword(password)
+  try {
+    await db.$transaction(async tx => {
+      await guard?.(tx)
+      await tx.user.create({ data: { ...user, passwordHash, createdAt: now() } })
+    }, { isolationLevel: 'Serializable' })
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new HttpError(409, 'An account with that email already exists')
+    throw e
+  }
   return user
 }
 
-export function saveProfile(user: User): void {
-  updateProfile.run(user.name, user.color, user.id)
+export async function saveProfile(user: User): Promise<void> {
+  await db.user.update({ where: { id: user.id }, data: { name: user.name, color: user.color } })
 }
 
 export async function checkUserPassword(userId: string, password: string): Promise<boolean> {
-  const row = selectUserHash.get(userId) as { passwordHash: string } | undefined
+  const row = await db.user.findUnique({ where: { id: userId }, select: { passwordHash: true } })
   return !!row && verifyPassword(password, row.passwordHash)
 }
 
 export async function changePassword(userId: string, password: string): Promise<void> {
-  updatePassword.run(await hashPassword(password), userId)
+  await db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(password) } })
 }

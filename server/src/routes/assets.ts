@@ -21,7 +21,11 @@ const MAX_ASSETS = 200
 const MAX_DOC_BYTES = 250 * 1024 * 1024
 
 function assetName(req: Request): string {
-  const name = req.params.name
+  return validName(req.params.name)
+}
+
+function validName(name: unknown): string {
+  if (typeof name !== 'string') throw new HttpError(400, 'Missing file name')
   if (!ASSET_NAME_RE.test(name) || !(extname(name).toLowerCase() in ASSET_TYPES)) {
     throw new HttpError(400, 'Unsupported file. Use letters, numbers, spaces, dots, dashes; types: png, jpg, gif, webp, svg, pdf, bib.')
   }
@@ -36,12 +40,12 @@ function listAssets(docId: string): { name: string; size: number; modified: numb
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
-router.get('/docs/:id/assets', h((req, res) => {
-  res.json({ files: listAssets(access(req).doc.id) })
+router.get('/docs/:id/assets', h(async (req, res) => {
+  res.json({ files: listAssets((await access(req)).doc.id) })
 }))
 
-router.get('/docs/:id/assets/:name', h((req, res) => {
-  const { doc } = access(req)
+router.get('/docs/:id/assets/:name', h(async (req, res) => {
+  const { doc } = await access(req)
   const name = assetName(req)
   // Uploaded files are untrusted (SVG can carry script): serve them inert.
   res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
@@ -56,13 +60,17 @@ router.get('/docs/:id/assets/:name', h((req, res) => {
 router.put('/docs/:id/assets/:name',
   rateLimit('upload', 240, 60_000, byUser),
   express.raw({ type: () => true, limit: MAX_ASSET_BYTES }),
-  h((req, res) => {
-    const { doc } = access(req, 'editor')
+  h(async (req, res) => {
+    const { doc } = await access(req, 'editor')
     const name = assetName(req)
     const body = req.body as unknown
     if (!Buffer.isBuffer(body) || body.length === 0) throw new HttpError(400, 'Empty upload')
 
     const existing = listAssets(doc.id)
+    // ?create: a new file only (e.g. a pasted image), never a silent replacement.
+    if (req.query.create !== undefined && existing.some(f => f.name.toLowerCase() === name.toLowerCase())) {
+      throw new HttpError(409, `A file called ${name} already exists`)
+    }
     const others = existing.filter(f => f.name !== name)
     if (others.length >= MAX_ASSETS) throw new HttpError(400, `A document can hold at most ${MAX_ASSETS} files`)
     if (others.reduce((n, f) => n + f.size, 0) + body.length > MAX_DOC_BYTES) throw new HttpError(413, 'This document is out of storage space')
@@ -76,8 +84,26 @@ router.put('/docs/:id/assets/:name',
     res.json({ ok: true, name })
   }))
 
-router.delete('/docs/:id/assets/:name', h((req, res) => {
-  const { doc } = access(req, 'editor')
+/** Rename a file. The extension must stay the same, so its type (and how Typst reads it) cannot change. */
+router.post('/docs/:id/assets/:name/rename', h(async (req, res) => {
+  const { doc } = await access(req, 'editor')
+  const from = assetName(req)
+  const to = validName(req.body?.to)
+  if (extname(to).toLowerCase() !== extname(from).toLowerCase()) throw new HttpError(400, 'A renamed file must keep its extension')
+  const dir = getAssetsDir(doc.id)
+  if (!existsSync(join(dir, from))) throw new HttpError(404, 'File not found')
+  if (to !== from) {
+    // Case-only renames are allowed; anything else must not overwrite an existing file.
+    const clash = readdirSync(dir).some(f => f !== from && f.toLowerCase() === to.toLowerCase())
+    if (clash) throw new HttpError(409, `A file called ${to} already exists`)
+    renameSync(join(dir, from), join(dir, to))
+    touchAssets(doc.id)
+  }
+  res.json({ ok: true, name: to })
+}))
+
+router.delete('/docs/:id/assets/:name', h(async (req, res) => {
+  const { doc } = await access(req, 'editor')
   const path = join(getAssetsDir(doc.id), assetName(req))
   if (existsSync(path)) unlinkSync(path)
   touchAssets(doc.id)
