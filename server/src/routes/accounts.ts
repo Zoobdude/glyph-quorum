@@ -2,7 +2,7 @@ import { Router } from 'express'
 import {
   requireUser, startSession, endSession, endOtherSessions,
   findUserByEmail, createUser, verifyPassword, fakeVerify, saveProfile, checkUserPassword, changePassword,
-  USER_COLORS,
+  USER_COLORS, listTokens, createToken, revokeToken,
 } from '../auth.js'
 import { h, str, HttpError, rateLimit, allow } from '../security.js'
 import { getSettings, setupRequired } from '../settings.js'
@@ -28,7 +28,7 @@ router.get('/auth/me', h(async (req, res) => {
 
 /** Lets the sign-up page show who an invite is for before the form is filled in. */
 router.get('/auth/invite/:token', rateLimit('invite-check', 30, 15 * 60_000), h(async (req, res) => {
-  const invite = await findInvite(req.params.token)
+  const invite = await findInvite(String(req.params.token))
   const problem = inviteProblem(invite)
   if (problem) throw new HttpError(404, problem)
   res.json({ email: invite!.email })
@@ -104,5 +104,23 @@ router.post('/auth/password', requireUser, rateLimit('password', 10, 15 * 60_000
   }
   await changePassword(me(req).id, next)
   await endOtherSessions(me(req).id, req.sessionHash!) // sign out everywhere else
+  res.json({ ok: true })
+}))
+
+// ── Personal access tokens (for AI assistants connecting to /mcp) ────────────
+
+router.get('/auth/tokens', requireUser, h(async (req, res) => {
+  res.json({ tokens: await listTokens(me(req).id) })
+}))
+
+router.post('/auth/tokens', requireUser, rateLimit('token-create', 30, 3600_000, byUser), h(async (req, res) => {
+  const { token, info } = await createToken(me(req).id, str(req.body.name, 'Name', 1, 40))
+  await audit(me(req), 'token.created', info.name)
+  res.status(201).json({ token, info })
+}))
+
+router.delete('/auth/tokens/:tokenId', requireUser, h(async (req, res) => {
+  if (!await revokeToken(me(req).id, String(req.params.tokenId))) throw new HttpError(404, 'Token not found')
+  await audit(me(req), 'token.revoked')
   res.json({ ok: true })
 }))

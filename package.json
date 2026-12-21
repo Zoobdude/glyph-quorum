@@ -7,6 +7,9 @@
     "build": "npm -w client run build && npm -w server run build"
   },
   "devDependencies": {
-    "concurrently": "^8.2.2"
+    "concurrently": "^10.1.0"
+  },
+  "overrides": {
+    "better-sqlite3": "^13.2.0"
   }
 }

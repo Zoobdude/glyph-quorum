@@ -3,7 +3,7 @@ export type RegistrationMode = 'open' | 'invite' | 'closed'
 export interface Reference { id: string; key: string; type: string; fields: Record<string, string>; updatedAt: number }
 export type Role = 'owner' | 'editor' | 'viewer'
 export type LinkAccess = 'none' | 'viewer' | 'editor'
-export type DocView = 'mine' | 'shared' | 'recent' | 'starred' | 'trash'
+export type DocView = 'mine' | 'shared' | 'recent' | 'starred' | 'trash' | 'templates'
 
 export interface DocMeta {
   id: string
@@ -16,6 +16,8 @@ export interface DocMeta {
   createdAt: number
   updatedAt: number
   trashedAt: number | null
+  /** One of the owner's own templates. */
+  template: boolean
   openedAt?: number | null
 }
 

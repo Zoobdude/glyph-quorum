@@ -4,6 +4,7 @@ import { existsSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSyn
 import { extname, join } from 'path'
 import { h, HttpError, rateLimit } from '../security.js'
 import { getAssetsDir, touchAssets } from '../compiler.js'
+import { keepDocument } from '../documents.js'
 import { byUser, access } from './common.js'
 
 /** Files uploaded to a document (images, bibliographies) that its Typst source can reference. */
@@ -81,6 +82,7 @@ router.put('/docs/:id/assets/:name',
     writeFileSync(tmp, body)
     renameSync(tmp, join(dir, name))
     touchAssets(doc.id)
+    await keepDocument(doc.id)
     res.json({ ok: true, name })
   }))
 

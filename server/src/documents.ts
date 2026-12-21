@@ -14,13 +14,14 @@ export interface DocRow {
   createdAt: number
   updatedAt: number
   trashedAt: number | null
+  template: boolean
 }
 
-type DocRecord = { id: string; ownerId: string; title: string; linkAccess: string; createdAt: bigint; updatedAt: bigint; trashedAt: bigint | null }
-const DOC_SELECT = { id: true, ownerId: true, title: true, linkAccess: true, createdAt: true, updatedAt: true, trashedAt: true } as const
+type DocRecord = { id: string; ownerId: string; title: string; linkAccess: string; createdAt: bigint; updatedAt: bigint; trashedAt: bigint | null; template: boolean }
+const DOC_SELECT = { id: true, ownerId: true, title: true, linkAccess: true, createdAt: true, updatedAt: true, trashedAt: true, template: true } as const
 const toDoc = (d: DocRecord): DocRow => ({
   id: d.id, ownerId: d.ownerId, title: d.title, linkAccess: d.linkAccess as LinkAccess,
-  createdAt: ms(d.createdAt), updatedAt: ms(d.updatedAt), trashedAt: msOrNull(d.trashedAt),
+  createdAt: ms(d.createdAt), updatedAt: ms(d.updatedAt), trashedAt: msOrNull(d.trashedAt), template: d.template,
 })
 
 export const MAX_TITLE = 120
@@ -63,10 +64,10 @@ function toListRow(u: string, d: ListRecord) {
   return { ...toDoc(d), ownerName: d.owner.name, starred: !!mine?.starred, openedAt: msOrNull(mine?.openedAt), role }
 }
 
-const own = (u: string): Prisma.DocumentWhereInput => ({ ownerId: u, trashedAt: null })
+const own = (u: string): Prisma.DocumentWhereInput => ({ ownerId: u, trashedAt: null, draft: false, template: false })
 // A document counts as "shared with me" if I was added by email, or I opened it through a share link.
 const shared = (u: string): Prisma.DocumentWhereInput => ({
-  ownerId: { not: u }, trashedAt: null,
+  ownerId: { not: u }, trashedAt: null, draft: false,
   OR: [
     { members: { some: { userId: u } } },
     { linkAccess: { not: 'none' }, userData: { some: { userId: u, openedAt: { not: null } } } },
@@ -74,7 +75,7 @@ const shared = (u: string): Prisma.DocumentWhereInput => ({
 })
 const visible = (u: string): Prisma.DocumentWhereInput => ({ OR: [own(u), shared(u)] })
 
-const LIST_VIEWS = ['mine', 'shared', 'starred', 'recent', 'trash'] as const
+const LIST_VIEWS = ['mine', 'shared', 'starred', 'recent', 'trash', 'templates'] as const
 export type ListView = typeof LIST_VIEWS[number]
 export const isListView = (v: unknown): v is ListView => typeof v === 'string' && (LIST_VIEWS as readonly string[]).includes(v)
 
@@ -86,6 +87,7 @@ export async function listDocuments(u: string, view: ListView): Promise<ReturnTy
     case 'mine': return list(own(u), { updatedAt: 'desc' })
     case 'shared': return list(shared(u), { updatedAt: 'desc' })
     case 'trash': return list({ ownerId: u, trashedAt: { not: null } }, { trashedAt: 'desc' })
+    case 'templates': return list({ ownerId: u, template: true, draft: false, trashedAt: null }, { updatedAt: 'desc' })
     case 'starred': return list({ AND: [visible(u), { userData: { some: { userId: u, starred: true } } }] }, { updatedAt: 'desc' })
     case 'recent': {
       // Ordered by when *this* user opened each document, so start from their per-document rows.
@@ -111,13 +113,29 @@ function initialState(title: string, content: string): Buffer {
   return state
 }
 
-export async function createDocument(ownerId: string, title: string, content = '', state?: Uint8Array): Promise<string> {
+export interface NewDocOptions { draft?: boolean; template?: boolean }
+
+export async function createDocument(ownerId: string, title: string, content = '', state?: Uint8Array, { draft = false, template = false }: NewDocOptions = {}): Promise<string> {
   const id = newId()
   const at = now()
   await db.document.create({
-    data: { id, ownerId, title, createdAt: at, updatedAt: at, state: { create: { state: bytes(state ?? initialState(title, content)) } } },
+    data: { id, ownerId, title, draft, template, createdAt: at, updatedAt: at, state: { create: { state: bytes(state ?? initialState(title, content)) } } },
   })
   return id
+}
+
+/** Something was done with a draft, so it is a real document from now on. */
+export async function keepDocument(docId: string): Promise<void> {
+  await db.document.updateMany({ where: { id: docId, draft: true }, data: { draft: false } })
+}
+
+// Kept for a while rather than deleted on close, so reloading or going back still works.
+const DRAFT_LIFETIME = 24 * 60 * 60 * 1000
+
+/** Delete a user's drafts that were never changed. `isOpen` spares any still on someone's screen. */
+export async function discardStaleDrafts(ownerId: string, isOpen: (docId: string) => boolean): Promise<void> {
+  const rows = await db.document.findMany({ where: { ownerId, draft: true, createdAt: { lt: BigInt(Date.now() - DRAFT_LIFETIME) } }, select: { id: true } })
+  for (const { id } of rows) if (!isOpen(id)) await deleteDocument(id)
 }
 
 /** Prisma wants a plain Uint8Array for Bytes columns. */
@@ -162,8 +180,8 @@ export async function deleteDocument(docId: string): Promise<void> {
 }
 
 /** Copy a document (current state + assets) into a new one owned by `ownerId`. */
-export async function copyDocument(source: DocRow, ownerId: string, liveState: Uint8Array | null): Promise<string> {
-  const title = cleanTitle(`Copy of ${source.title}`)
+export async function copyDocument(source: DocRow, ownerId: string, liveState: Uint8Array | null,
+  { title = cleanTitle(`Copy of ${source.title}`), ...options }: NewDocOptions & { title?: string } = {}): Promise<string> {
   const ydoc = new Y.Doc()
   const state = liveState ?? await loadState(source.id)
   if (state) Y.applyUpdate(ydoc, state)
@@ -175,7 +193,7 @@ export async function copyDocument(source: DocRow, ownerId: string, liveState: U
   if (settings.get('citationStyle')) fresh.getMap('settings').set('citationStyle', settings.get('citationStyle'))
   const dict = ydoc.getArray<string>('dictionary').toArray()
   if (dict.length) fresh.getArray<string>('dictionary').push(dict)
-  const id = await createDocument(ownerId, title, '', Y.encodeStateAsUpdate(fresh))
+  const id = await createDocument(ownerId, title, '', Y.encodeStateAsUpdate(fresh), options)
   ydoc.destroy(); fresh.destroy()
 
   const from = join(ASSETS_DIR, source.id)

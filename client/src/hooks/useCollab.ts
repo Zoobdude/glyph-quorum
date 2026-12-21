@@ -32,6 +32,8 @@ export interface Change {
   /** Present only for changes recorded while Track Changes was on. */
   kind?: 'insert' | 'delete'
   status?: 'pending' | 'accepted' | 'rejected'
+  /** Why the change was made, when its author gave a reason (e.g. an AI assistant's suggestion). */
+  note?: string
   /** For a pending delete: the removed text, kept so it can be restored on reject. */
   text?: string
   /** Yjs relative-position JSON anchors into the shared `content` text. */
@@ -92,6 +94,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
   const yDictionaryRef = useRef<Y.Array<string> | null>(null)
   const trackChangesRef = useRef(trackChanges)
   const suppressTrackingRef = useRef(false)
+  const localEditListenersRef = useRef(new Set<(from: number, to: number) => void>())
   const ySettingsRef = useRef<Y.Map<unknown> | null>(null)
 
   useEffect(() => {
@@ -115,7 +118,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
       onDisconnect: () => { setConnected(false); onDisconnectedRef.current?.() },
       onSynced: () => { setConnected(true); setSynced(true) },
     })
-    provider.on('unsyncedChanges', (count: number) => setUnsaved(count > 0))
+    provider.on('unsyncedChanges', ({ number }: { number: number }) => setUnsaved(number > 0))
     providerRef.current = provider
 
     // Set own presence
@@ -301,21 +304,26 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
         activeDeleteRef.current = null
         return
       }
-      let oldIdx = 0, newIdx = 0
+      let oldIdx = 0, newIdx = 0, from = Infinity, to = -1
       for (const op of event.changes.delta) {
         if (op.retain) { oldIdx += op.retain; newIdx += op.retain }
         else if (op.insert) {
           const str = String(op.insert)
           insertBuf += str
           if (trackChangesRef.current) recordInsert(newIdx, str)
+          from = Math.min(from, newIdx)
           newIdx += str.length
+          to = Math.max(to, newIdx)
         } else if (op.delete) {
           const removed = prevText.slice(oldIdx, oldIdx + op.delete)
           deleteBuf += op.delete
           if (trackChangesRef.current) recordDelete(newIdx, removed)
           oldIdx += op.delete
+          from = Math.min(from, newIdx)
+          to = Math.max(to, newIdx)
         }
       }
+      if (to >= 0) localEditListenersRef.current.forEach(fn => fn(from, to))
       prevText = yText.toString()
       if (!trackChangesRef.current) {
         if (debounceTimer !== null) clearTimeout(debounceTimer)
@@ -437,7 +445,14 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
     ySettingsRef.current?.set('useLibrary', on)
   }, [])
 
+  /** Be told the span (offsets in the new text) of each edit made in this tab, not by collaborators. */
+  const onLocalEdit = useCallback((fn: (from: number, to: number) => void) => {
+    localEditListenersRef.current.add(fn)
+    return () => { localEditListenersRef.current.delete(fn) }
+  }, [])
+
   return {
+    onLocalEdit,
     useLibrary,
     setUseLibrary,
     connected,

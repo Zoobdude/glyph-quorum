@@ -4,6 +4,7 @@ import { setThemeChoice, useTheme, type ThemeChoice } from './lib/theme'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { APP_NAME, APP_TAGLINE } from './lib/brand'
 import { Logo } from './components/Logo'
+import { AiAccess } from './components/AiAccess'
 import { Avatar, Icon, MenuButton, MenuItem, Modal, toast, toastError } from './components/ui'
 
 interface ServerInfo {
@@ -259,6 +260,10 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
         </div>
         <button className="btn" disabled={!current || next.length < 8}>Change password</button>
       </form>
+
+      <div className="menu-sep" style={{ margin: '22px 0 18px' }} />
+
+      <AiAccess />
     </Modal>
   )
 }

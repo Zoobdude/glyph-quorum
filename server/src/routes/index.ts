@@ -19,7 +19,7 @@ import { references } from './references.js'
  *   admin      /admin/*                      users, invites, settings (administrators only)
  *   documents  /docs, /docs/:id, …/copy      the file manager
  *   sharing    /docs/:id/members             who has access
- *   render     /docs/:id/compile, …/thumbnail
+ *   render     /docs/:id/compile, …/jump, …/thumbnail
  *   assets     /docs/:id/assets              uploaded files
  *   versions   /docs/:id/versions            history and restore
  *   references /refs                         personal reference library

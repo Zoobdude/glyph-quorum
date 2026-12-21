@@ -1,26 +1,29 @@
-import { Server } from '@hocuspocus/server'
+import { Hocuspocus } from '@hocuspocus/server'
 import * as Y from 'yjs'
 import type { User } from './auth.js'
 import { ID_RE } from './db.js'
 import { normaliseStyle } from './citationStyles.js'
-import { getAccess, loadState, saveState, snapshotVersion, renameDocument, cleanTitle, type Role } from './documents.js'
+import { getAccess, loadState, saveState, snapshotVersion, renameDocument, keepDocument, cleanTitle, type Role } from './documents.js'
 
 interface ConnectionContext { user?: User; role?: Role }
 
-export const hocuspocus = Server.configure({
+/** Open documents already known not to be drafts, so typing does not query the database. */
+const kept = new WeakSet<Y.Doc>()
+
+export const hocuspocus = new Hocuspocus<ConnectionContext>({
   // Persist shortly after edits settle, and at least every 8s during continuous typing.
   debounce: 1500,
   maxDebounce: 8000,
   timeout: 30_000,
 
   /** Every connection is authorised per document; the user comes from the session cookie on the upgrade request. */
-  async onConnect({ documentName, context, connection }) {
-    const user = (context as ConnectionContext).user
+  async onConnect({ documentName, context, connectionConfig }) {
+    const user = context.user
     if (!user || !ID_RE.test(documentName)) throw new Error('Unauthorized')
     const access = await getAccess(user.id, documentName)
     if (!access) throw new Error('Forbidden')
     // Enforced by the server: updates from read-only connections are discarded.
-    connection.readOnly = access.role === 'viewer'
+    connectionConfig.readOnly = access.role === 'viewer'
     return { user, role: access.role }
   },
 
@@ -33,11 +36,19 @@ export const hocuspocus = Server.configure({
     return document
   },
 
-  async onStoreDocument({ document, documentName, context }) {
+  /** The first change to a draft is what turns it into a saved document. */
+  async onChange({ document, documentName }) {
+    if (kept.has(document)) return
+    kept.add(document)
+    try { await keepDocument(documentName) }
+    catch (e) { kept.delete(document); throw e }
+  },
+
+  async onStoreDocument({ document, documentName, lastContext }) {
     await saveState(documentName, Y.encodeStateAsUpdate(document))
     const title = document.getMap('settings').get('title')
     if (typeof title === 'string') await renameDocument(documentName, cleanTitle(title))
-    await snapshotVersion(documentName, document.getText('content').toString(), (context as ConnectionContext)?.user?.name ?? 'Unknown')
+    await snapshotVersion(documentName, document.getText('content').toString(), lastContext?.user?.name ?? 'Unknown')
   },
 })
 
@@ -70,5 +81,9 @@ export async function editDocument(docId: string, user: User, fn: (doc: Y.Doc) =
 
 /** Drop every connection to a document; clients reconnect and are re-authorised with current permissions. */
 export function reauthorize(docId: string): void {
+  const sockets = hocuspocus.documents.get(docId)?.getConnections().map(c => c.webSocket) ?? []
   hocuspocus.closeConnections(docId)
+  // closeConnections only closes the document, not the socket, and the client
+  // only reconnects (and so re-authorises) when the socket closes.
+  for (const socket of sockets) socket.close(4205, 'Reset Connection')
 }

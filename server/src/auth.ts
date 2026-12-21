@@ -106,9 +106,10 @@ export function trackSocket(userId: string, ws: { close(code?: number, reason?: 
   ws.once('close', () => { set!.delete(ws); if (set!.size === 0) sockets.delete(userId) })
 }
 
-/** Sign a user out everywhere: delete every session and close every live editing connection. */
+/** Sign a user out everywhere: delete every session and access token, and close every live editing connection. */
 export async function signOutEverywhere(userId: string): Promise<void> {
   await db.session.deleteMany({ where: { userId } })
+  await db.accessToken.deleteMany({ where: { userId } })
   for (const ws of sockets.get(userId) ?? []) ws.close(4401, 'Signed out')
 }
 
@@ -212,4 +213,44 @@ export async function checkUserPassword(userId: string, password: string): Promi
 
 export async function changePassword(userId: string, password: string): Promise<void> {
   await db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(password) } })
+}
+
+// ── Personal access tokens (for the MCP server; only the hash is stored) ──────
+
+export const TOKEN_PREFIX = 'folio_'
+export const MAX_TOKENS = 20
+
+export interface AccessTokenInfo { id: string; name: string; createdAt: number; lastUsedAt: number | null }
+const TOKEN_FIELDS = { id: true, name: true, createdAt: true, lastUsedAt: true } as const
+const toTokenInfo = (t: { id: string; name: string; createdAt: bigint; lastUsedAt: bigint | null }): AccessTokenInfo =>
+  ({ id: t.id, name: t.name, createdAt: ms(t.createdAt), lastUsedAt: t.lastUsedAt === null ? null : ms(t.lastUsedAt) })
+
+export async function listTokens(userId: string): Promise<AccessTokenInfo[]> {
+  const rows = await db.accessToken.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, select: TOKEN_FIELDS })
+  return rows.map(toTokenInfo)
+}
+
+/** Create a token. The secret is returned once and cannot be recovered later. */
+export async function createToken(userId: string, name: string): Promise<{ token: string; info: AccessTokenInfo }> {
+  if (await db.accessToken.count({ where: { userId } }) >= MAX_TOKENS) throw new HttpError(400, `You can have at most ${MAX_TOKENS} access tokens`)
+  const token = TOKEN_PREFIX + randomBytes(32).toString('base64url')
+  const row = await db.accessToken.create({ data: { id: newId(), tokenHash: sha256(token), userId, name, createdAt: now() }, select: TOKEN_FIELDS })
+  return { token, info: toTokenInfo(row) }
+}
+
+export async function revokeToken(userId: string, id: string): Promise<boolean> {
+  return (await db.accessToken.deleteMany({ where: { id, userId } })).count > 0
+}
+
+/** Resolve the user behind a bearer token; null if it is unknown or the account is disabled. */
+export async function userFromToken(token: string): Promise<{ user: User; tokenName: string } | null> {
+  if (!token.startsWith(TOKEN_PREFIX) || token.length > 100) return null
+  const hash = sha256(token)
+  const row = await db.accessToken.findUnique({ where: { tokenHash: hash }, select: { name: true, lastUsedAt: true, user: { select: { ...USER_FIELDS, disabledAt: true } } } })
+  if (!row || row.user.disabledAt !== null) return null
+  // Record use at most once a minute, so busy clients do not write on every request.
+  if (row.lastUsedAt === null || Date.now() - ms(row.lastUsedAt) > 60_000) {
+    await db.accessToken.updateMany({ where: { tokenHash: hash }, data: { lastUsedAt: now() } })
+  }
+  return { user: toUser(row.user), tokenName: row.name }
 }

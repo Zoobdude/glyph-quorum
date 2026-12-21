@@ -4,11 +4,14 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 // @ts-ignore
 import workerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url'
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
+import type { JumpTarget } from '../hooks/useCompiler'
 
 interface Props {
   pdfBytes: Uint8Array | null
   error: string | null
   isCompiling: boolean
+  /** What is under a point of a page (1-based, in pt from the top left). Source positions are the caller's to act on. */
+  onLocate?: (page: number, x: number, y: number) => Promise<JumpTarget | null>
 }
 
 interface Loaded { doc: PDFDocumentProxy; version: number; sizes: { w: number; h: number }[] }
@@ -21,7 +24,7 @@ const MAX_CANVAS_PIXELS = 16_000_000
  * Page containers persist between compiles and each canvas is swapped in place once
  * its replacement is ready, so typing never causes flicker or a scroll jump.
  */
-export function Preview({ pdfBytes, error, isCompiling }: Props) {
+export function Preview({ pdfBytes, error, isCompiling, onLocate }: Props) {
   const scrollRef  = useRef<HTMLDivElement>(null)
   const pageRefs   = useRef<(HTMLDivElement | null)[]>([])
   const visible    = useRef(new Set<number>())
@@ -50,18 +53,18 @@ export function Preview({ pdfBytes, error, isCompiling }: Props) {
     ;(async () => {
       try {
         // pdf.js takes ownership of the buffer, so hand it a copy.
-        const doc = await pdfjsLib.getDocument({ data: pdfBytes.slice(), isEvalSupported: false }).promise
+        const doc = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise
         const sizes: Loaded['sizes'] = []
         for (let p = 1; p <= doc.numPages; p++) {
           const vp = (await doc.getPage(p)).getViewport({ scale: 1 })
           sizes.push({ w: vp.width, h: vp.height })
         }
-        if (cancelled || version !== versionRef.current) { doc.destroy(); return }
+        if (cancelled || version !== versionRef.current) { doc.loadingTask.destroy(); return }
         const previous = loadedRef.current
         loadedRef.current = { doc, version, sizes }
         setLoaded(loadedRef.current)
         // Free the old document once in-flight renders against it have drained.
-        if (previous) queue.current = queue.current.then(() => { previous.doc.destroy() })
+        if (previous) queue.current = queue.current.then(() => { return previous.doc.loadingTask.destroy() })
       } catch (e) {
         console.error('PDF load error:', e)
       }
@@ -69,7 +72,7 @@ export function Preview({ pdfBytes, error, isCompiling }: Props) {
     return () => { cancelled = true }
   }, [pdfBytes])
 
-  useEffect(() => () => { loadedRef.current?.doc.destroy(); loadedRef.current = null }, [])
+  useEffect(() => () => { loadedRef.current?.doc.loadingTask.destroy(); loadedRef.current = null }, [])
 
   const widest = loaded ? Math.max(...loaded.sizes.map(s => s.w)) : 1
   const scale = width > 0 ? Math.max(0.1, ((width - GUTTER * 2) / widest) * zoom) : 0
@@ -92,7 +95,7 @@ export function Preview({ pdfBytes, error, isCompiling }: Props) {
         const canvas = document.createElement('canvas')
         canvas.width = Math.floor(vp.width)
         canvas.height = Math.floor(vp.height)
-        await page.render({ canvasContext: canvas.getContext('2d', { alpha: false })!, viewport: vp }).promise
+        await page.render({ canvas, canvasContext: canvas.getContext('2d', { alpha: false })!, viewport: vp }).promise
         // Skip the swap if a newer document or zoom level arrived while rendering.
         if (loadedRef.current !== cur || scaleRef.current !== s) return
         host.replaceChildren(canvas)
@@ -129,6 +132,28 @@ export function Preview({ pdfBytes, error, isCompiling }: Props) {
     setZoom(z => Math.min(3, Math.max(0.25, Math.round((z + delta) * 100) / 100)))
   }, [])
 
+  // A click on a page: links are followed here, anything else is the caller's (it moves the cursor).
+  const onPageClick = useCallback(async (e: React.MouseEvent<HTMLDivElement>, index: number) => {
+    const size = loadedRef.current?.sizes[index]
+    if (!onLocate || !size || e.button !== 0) return
+    const rect = e.currentTarget.getBoundingClientRect()
+    const x = ((e.clientX - rect.left) / rect.width) * size.w
+    const y = ((e.clientY - rect.top) / rect.height) * size.h
+    let target: JumpTarget | null
+    try { target = await onLocate(index + 1, x, y) } catch { return }
+    if (!target) return
+    if ('url' in target) {
+      if (/^(https?|mailto):/i.test(target.url)) window.open(target.url, '_blank', 'noopener,noreferrer')
+    } else if ('page' in target) {
+      const host = pageRefs.current[target.page - 1]
+      const root = scrollRef.current
+      if (host && root) {
+        const top = root.scrollTop + host.getBoundingClientRect().top - root.getBoundingClientRect().top
+        root.scrollTo({ top: top + target.y * scaleRef.current - 40, behavior: 'smooth' })
+      }
+    }
+  }, [onLocate])
+
   // Ctrl/⌘ + wheel zooms the preview, like any document viewer.
   useEffect(() => {
     const el = scrollRef.current
@@ -151,6 +176,7 @@ export function Preview({ pdfBytes, error, isCompiling }: Props) {
             ref={el => { pageRefs.current[i] = el }}
             data-index={i}
             className="preview-page"
+            onClick={onLocate ? e => onPageClick(e, i) : undefined}
             style={{ width: Math.floor(size.w * scale), height: Math.floor(size.h * scale) }}
           />
         ))}

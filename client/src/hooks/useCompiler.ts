@@ -1,8 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { apiBytes, ApiError } from '../lib/api'
+import { api, apiBytes, ApiError } from '../lib/api'
 import { DEFAULT_CITATION_STYLE, type CitationStyle } from '../lib/citationStyles'
 
 const DEBOUNCE_MS = 350
+
+/** Where a click on the preview leads. `offset` counts UTF-16 code units of the text that was compiled. */
+export type JumpTarget = { offset: number } | { url: string } | { page: number; x: number; y: number }
 
 /**
  * Compiles the document to PDF as it changes.
@@ -16,6 +19,8 @@ export function useCompiler(content: string, docId: string, citationStyle: Citat
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const latest = useRef({ content, citationStyle, useLibrary })
   latest.current = { content, citationStyle, useLibrary }
+  /** What produced the PDF on screen, so a click on it can be traced back to the source. */
+  const shown = useRef<typeof latest.current | null>(null)
   const running = useRef(false)
   const dirty = useRef(false)
   const alive = useRef(true)
@@ -27,8 +32,10 @@ export function useCompiler(content: string, docId: string, citationStyle: Citat
     do {
       dirty.current = false
       try {
-        const bytes = await apiBytes(`/docs/${docId}/compile`, { body: latest.current })
+        const sent = latest.current
+        const bytes = await apiBytes(`/docs/${docId}/compile`, { body: sent })
         if (!alive.current) return
+        shown.current = sent
         setPdfBytes(bytes)
         setError(null)
       } catch (e) {
@@ -56,5 +63,20 @@ export function useCompiler(content: string, docId: string, citationStyle: Citat
     compile()
   }, [compile])
 
-  return { pdfBytes, error, isCompiling, recompile }
+  /**
+   * What is under a point (in pt, from the top left) of a page (1-based) of the PDF on screen.
+   * Source offsets come back relative to the text the PDF was compiled from: `compiled`.
+   */
+  const locate = useCallback(async (page: number, x: number, y: number): Promise<{ target: JumpTarget; compiled: string } | null> => {
+    const source = shown.current
+    if (!source) return null
+    // An empty object means nothing there leads anywhere (blank space, generated text).
+    const target = await api<Partial<{ offset: number; url: string; page: number; x: number; y: number }>>(`/docs/${docId}/jump`, { body: { ...source, page, x, y } })
+    if (target.offset !== undefined) return { target: { offset: target.offset }, compiled: source.content }
+    if (target.url !== undefined) return { target: { url: target.url }, compiled: source.content }
+    if (target.page !== undefined) return { target: { page: target.page, x: target.x ?? 0, y: target.y ?? 0 }, compiled: source.content }
+    return null
+  }, [docId])
+
+  return { pdfBytes, error, isCompiling, recompile, locate }
 }

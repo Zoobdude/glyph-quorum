@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import MonacoEditor, { loader, type OnMount } from '@monaco-editor/react'
 import * as monaco from 'monaco-editor'
 // @ts-ignore
-import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker'
+import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 import { registerTypstLanguage, TYPST_LANGUAGE_ID } from '../lib/typstLanguage'
 import { buildMonacoTheme } from '../lib/tokenColors'
 import { useTheme } from '../lib/theme'
 import { filterCommands, type SlashCommand } from '../lib/slashCommands'
 import { SlashCommandPalette } from './SlashCommandPalette'
 import { ASSET_DRAG_TYPE, imageMarkup } from '../lib/assetDrag'
+import { registerTypstFormatter } from '../lib/formatter'
 import type { Comment, Change } from '../hooks/useCollab'
 import { loadSpellChecker, findSpellIssues, registerSpellCodeActions, updateSpellController, type SpellChecker, type SpellIssue } from '../lib/spellcheck'
 
@@ -20,6 +21,7 @@ registerTypstLanguage(monaco)
 monaco.editor.defineTheme('folio-typst', buildMonacoTheme({}))
 monaco.editor.defineTheme('folio-typst-dark', buildMonacoTheme({}, true))
 registerSpellCodeActions()
+registerTypstFormatter()
 // Monaco measures glyph widths once; re-measure when the bundled editor font finishes loading.
 document.fonts?.ready.then(() => monaco.editor.remeasureFonts())
 
@@ -45,9 +47,11 @@ interface Props {
   readOnly?: boolean
   /** An image was pasted into the editor; the editor's selection at that moment is where it belongs. */
   onPasteImage?: (file: File) => void
+  /** Files were dragged in from outside the page and dropped at this position. */
+  onDropFiles?: (files: File[], position: monaco.IPosition) => void
 }
 
-export function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false, onPasteImage }: Props) {
+export function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false, onPasteImage, onDropFiles }: Props) {
   const editorRef      = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const themeName      = useTheme().theme === 'dark' ? 'folio-typst-dark' : 'folio-typst'
   const themeNameRef   = useRef(themeName)
@@ -362,13 +366,18 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
   }, [])
 
   // Images dragged from the Files tab: insert #image(...) where they are dropped.
+  // Files dragged in from the desktop: hand them to the page to upload and insert at the drop point.
   // Handled in the capture phase so Monaco's own drop handling never sees these drags.
   // While dragging, the editor's caret follows the pointer; it is put back if the drag leaves.
+  const onDropFilesRef = useRef(onDropFiles)
+  onDropFilesRef.current = onDropFiles
   useEffect(() => {
     const el = containerRef.current
     if (!el) return
     let saved: monaco.Selection | null = null
-    const isAsset = (e: DragEvent) => !!e.dataTransfer?.types.includes(ASSET_DRAG_TYPE)
+    const isAssetDrag = (e: DragEvent) => !!e.dataTransfer?.types.includes(ASSET_DRAG_TYPE)
+    const isFileDrag = (e: DragEvent) => !!onDropFilesRef.current && !!e.dataTransfer?.types.includes('Files')
+    const isAsset = (e: DragEvent) => isAssetDrag(e) || isFileDrag(e)
     const target = (e: DragEvent) => editorRef.current?.getTargetAtClientPoint(e.clientX, e.clientY)?.position ?? null
     const editable = () => {
       const ed = editorRef.current
@@ -400,9 +409,15 @@ export function Editor({ onMount: onMountProp, onContentChange, fontSize, commen
       e.stopPropagation()
       end()
       const ed = editable()
-      const name = e.dataTransfer!.getData(ASSET_DRAG_TYPE)
       const pos = target(e) ?? ed?.getPosition()
-      if (!ed || !name || !pos) return
+      if (!ed || !pos) return
+      if (!isAssetDrag(e)) {
+        const files = Array.from(e.dataTransfer!.files)
+        if (files.length) onDropFilesRef.current?.(files, pos)
+        return
+      }
+      const name = e.dataTransfer!.getData(ASSET_DRAG_TYPE)
+      if (!name) return
       const text = imageMarkup(name)
       ed.pushUndoStop()
       ed.executeEdits('drop-asset', [{ range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column), text, forceMoveMarkers: true }])

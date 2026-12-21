@@ -1,6 +1,8 @@
 import type { PrismaClient } from '../generated/sqlite/client.js'
 import type { Dialect, Tx } from '../db.js'
 import { init } from './0001_init.js'
+import { accessTokens } from './0002_access_tokens.js'
+import { draftsTemplates } from './0003_drafts_templates.js'
 
 /**
  * One schema change. Each database gets its own steps, because their DDL differs.
@@ -15,7 +17,7 @@ export interface Migration {
 export type Step = string | ((tx: Tx) => Promise<void>)
 
 /** In order. Never edit a migration that has shipped; add a new one. */
-const MIGRATIONS: Migration[] = [init]
+const MIGRATIONS: Migration[] = [init, accessTokens, draftsTemplates]
 
 /**
  * Apply every migration this database has not seen, each in its own transaction.

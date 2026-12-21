@@ -12,3 +12,6 @@ server/prisma/.generated/
 
 # Local settings and secrets for Docker Compose
 .env
+
+# Rust build output for the click-to-source helper
+server/jump/target/

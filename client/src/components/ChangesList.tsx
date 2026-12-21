@@ -88,6 +88,7 @@ function ChangeRow({ change, onAccept, onReject, onNavigate }: {
       }}>
         {change.summary.slice(0, 120)}{change.summary.length > 120 ? '…' : ''}
       </code>
+      {change.note && <div style={{ fontSize: 11, color: 'var(--subtext)', marginTop: 4 }}>{change.note}</div>}
 
       {pending && (
         <div style={{ display: 'flex', gap: 6, marginTop: 7 }}>

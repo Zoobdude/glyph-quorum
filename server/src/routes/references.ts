@@ -28,8 +28,8 @@ function entry(body: unknown): BibEntry {
 }
 
 const refId = (req: Request): string => {
-  if (!ID_RE.test(req.params.refId)) throw new HttpError(404, 'Reference not found')
-  return req.params.refId
+  if (!ID_RE.test(String(req.params.refId))) throw new HttpError(404, 'Reference not found')
+  return String(req.params.refId)
 }
 
 references.get('/refs', h(async (req, res) => {

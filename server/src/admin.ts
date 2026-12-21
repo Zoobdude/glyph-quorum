@@ -4,7 +4,7 @@ import { join } from 'path'
 import { db, dialect, newId, ASSETS_DIR, now, ms, msOrNull } from './db.js'
 import { signOutEverywhere, liveUserCount, type User } from './auth.js'
 import { deleteDocument } from './documents.js'
-import { hocuspocus } from './hocuspocus.js'
+import { hocuspocus, reauthorize } from './hocuspocus.js'
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 
@@ -89,10 +89,10 @@ export async function deleteUser(userId: string, transferTo: string | null): Pro
       db.user.delete({ where: { id: userId } }),
     ])
     // Live editors re-connect and are re-authorised against the new owner.
-    for (const id of owned) hocuspocus.closeConnections(id)
+    for (const id of owned) reauthorize(id)
     return { transferred: owned.length, deleted: 0 }
   }
-  for (const id of owned) { hocuspocus.closeConnections(id); await deleteDocument(id) }
+  for (const id of owned) { reauthorize(id); await deleteDocument(id) }
   await db.user.delete({ where: { id: userId } })
   storageCache = null
   return { transferred: 0, deleted: owned.length }

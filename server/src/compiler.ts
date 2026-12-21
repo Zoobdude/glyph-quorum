@@ -78,6 +78,43 @@ function bibKeys(docId: string, bibFiles: string[]): Set<string> {
 
 // String literals, inline raw text and line comments are never rewritten.
 const PROTECTED = /("(?:\\.|[^"\\])*"|`[^`]*`|(?<!:)\/\/.*$)/
+const CITATION = /\[(@[\w:-]+(?:\s*;\s*@[\w:-]+)*)\]|(?<![\w@])@([\w:-]+)/g
+const BARE_CITATION = /(?<![\w@])@([\w:-]+)/g
+const BIBLIOGRAPHY_LINE = /^[ \t]*(?:\/\/[ \t]*#bibliography[ \t]*|#bibliography\([^)]*\)[ \t]*)$/
+
+/** Replace `content.slice(start, end)` with `text`. */
+interface Edit { start: number; end: number; text: string }
+
+/**
+ * Typst source built from the editor's text, with a way back: `toContent` turns an
+ * offset in `source` into the matching offset in the editor's text.
+ */
+export interface BuiltSource { source: string; toContent: (offset: number) => number }
+
+function applyEdits(content: string, edits: Edit[]): BuiltSource {
+  let source = ''
+  let at = 0
+  const spans: { from: number; to: number; start: number }[] = [] // where each edit landed in `source`
+  for (const e of edits) {
+    source += content.slice(at, e.start)
+    spans.push({ from: source.length, to: source.length + e.text.length, start: e.start })
+    source += e.text
+    at = e.end
+  }
+  source += content.slice(at)
+  const toContent = (offset: number): number => {
+    let delta = 0
+    for (let i = 0; i < spans.length; i++) {
+      const span = spans[i]
+      if (offset < span.from) break
+      // Anywhere inside generated text maps to the start of what it replaced.
+      if (offset < span.to) return span.start
+      delta = span.to - edits[i].end
+    }
+    return Math.max(0, Math.min(content.length, offset - delta))
+  }
+  return { source, toContent }
+}
 
 /**
  * Rewrite citation shorthand into explicit Typst #cite() calls:
@@ -85,25 +122,45 @@ const PROTECTED = /("(?:\\.|[^"\\])*"|`[^`]*`|(?<!:)\/\/.*$)/
  *   @key    (bare)                                        -> narrative, e.g. "Masson et al. (2021)"
  * Only keys that exist in the document's .bib files are rewritten, so everything else —
  * `#import "@preview/..."`, e-mail addresses, Typst's own `@label` references — is left alone.
+ * Bibliography lines are removed (the edit's text is left empty for the caller to fill in).
  */
-function preprocessCitations(body: string, keys: Set<string>): string {
-  const rewrite = (text: string) => text
-    .replace(/\[(@[\w:-]+(?:\s*;\s*@[\w:-]+)*)\]/g, (m, group: string) => {
-      const parts = group.split(/\s*;\s*/).map(part => part.slice(1))
-      return parts.every(k => keys.has(k)) ? parts.map(k => `#cite(<${k}>)`).join(' ') : m
-    })
-    .replace(/(?<![\w@])@([\w:-]+)/g, (m, key: string) => (keys.has(key) ? `#cite(<${key}>, form: "prose")` : m))
+function citationEdits(body: string, keys: Set<string>): Edit[] {
+  const edits: Edit[] = []
+  const bare = (text: string, base: number) => {
+    for (const m of text.matchAll(BARE_CITATION)) {
+      if (keys.has(m[1])) edits.push({ start: base + m.index, end: base + m.index + m[0].length, text: `#cite(<${m[1]}>, form: "prose")` })
+    }
+  }
+  const rewrite = (text: string, base: number) => {
+    for (const m of text.matchAll(CITATION)) {
+      const start = base + m.index
+      if (m[1] !== undefined) {
+        const parts = m[1].split(/\s*;\s*/).map(part => part.slice(1))
+        if (parts.every(k => keys.has(k))) edits.push({ start, end: start + m[0].length, text: parts.map(k => `#cite(<${k}>)`).join(' ') })
+        else bare(m[1], start + 1) // keep the brackets; cite the keys that are known one by one
+      } else if (keys.has(m[2])) {
+        edits.push({ start, end: start + m[0].length, text: `#cite(<${m[2]}>, form: "prose")` })
+      }
+    }
+  }
 
   let inFence = false
-  return body
-    .split('\n')
-    .map(line => {
-      const fence = /^\s*```/.test(line)
-      if (fence) { inFence = !inFence; return line }
-      if (inFence) return line
-      return line.split(PROTECTED).map((part, i) => (i % 2 ? part : rewrite(part))).join('')
-    })
-    .join('\n')
+  let lineStart = 0
+  for (const line of body.split('\n')) {
+    if (BIBLIOGRAPHY_LINE.test(line)) {
+      edits.push({ start: lineStart, end: lineStart + line.length, text: '' })
+    } else if (/^\s*```/.test(line)) {
+      inFence = !inFence
+    } else if (!inFence) {
+      let at = lineStart
+      line.split(PROTECTED).forEach((part, i) => {
+        if (i % 2 === 0) rewrite(part, at)
+        at += part.length
+      })
+    }
+    lineStart += line.length + 1
+  }
+  return edits
 }
 
 /** Every citation key the source might be referring to: `@key`, `[@key]` and `<key>` (as in `#cite(<key>)`). */
@@ -117,7 +174,7 @@ function citedKeys(content: string): Set<string> {
 const typstString = (text: string): string =>
   `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`
 
-async function buildSource(content: string, docId: string, citationStyle: CitationStyle, useLibrary: boolean): Promise<string> {
+async function buildSource(content: string, docId: string, citationStyle: CitationStyle, useLibrary: boolean): Promise<BuiltSource> {
   const bibFiles = listBibFilenames(docId)
   const keys = bibKeys(docId, bibFiles)
 
@@ -130,20 +187,27 @@ async function buildSource(content: string, docId: string, citationStyle: Citati
     for (const e of entries) keys.add(e.key)
     libraryBib = formatBibtex(entries)
   }
-  if (bibFiles.length === 0 && !libraryBib) return content
+  if (bibFiles.length === 0 && !libraryBib) return { source: content, toContent: offset => Math.min(offset, content.length) }
 
-  let source = preprocessCitations(content, keys)
-    // Drop any hand-written #bibliography(...) call — one is generated below,
-    // governed by the document's citation style setting, and Typst rejects duplicates.
-    .replace(/^\s*#bibliography\([^)]*\)\s*$/gm, '')
-  if (source.includes('#cite(')) {
+  // A bibliography is generated below, governed by the document's citation style setting,
+  // so hand-written #bibliography(...) calls are dropped (Typst rejects duplicates). The
+  // first such call, or a `// #bibliography` marker line as the templates use, says where
+  // the generated one goes — so references can come before appendices. Otherwise it goes
+  // at the end. Each line is replaced in place, keeping error line numbers right.
+  const edits = citationEdits(content, keys)
+  const slot = edits.find(e => e.text === '')
+
+  let bibliography = ''
+  if (edits.some(e => e.text.startsWith('#cite(')) || /#cite\(/.test(content)) {
     const styleName = normaliseStyle(citationStyle)
     // Asset filenames are restricted to a safe character set on upload, so they can be quoted verbatim.
     const sources = bibFiles.map(f => `"${f}"`)
     if (libraryBib) sources.push(`bytes(${typstString(libraryBib)})`)
-    source += `\n#bibliography(${sources.length === 1 ? sources[0] : `(${sources.join(', ')})`}, style: "${styleName}")\n`
+    bibliography = `#bibliography(${sources.length === 1 ? sources[0] : `(${sources.join(', ')})`}, style: "${styleName}")`
   }
-  return source
+  if (slot) slot.text = bibliography
+  else if (bibliography) edits.push({ start: content.length, end: content.length, text: `\n${bibliography}\n` })
+  return applyEdits(content, edits)
 }
 
 export type CompileResult =
@@ -206,7 +270,7 @@ export function compileTypst({ docId, content, citationStyle = DEFAULT_CITATION_
   const pending = inFlight.get(key)
   if (pending) return pending
 
-  const job = withSlot(async () => runTypst(docId, await buildSource(content, docId, citationStyle, useLibrary), format))
+  const job = withSlot(async () => runTypst(docId, (await buildSource(content, docId, citationStyle, useLibrary)).source, format))
     .catch((e): CompileResult => ({
       ok: false,
       error: (e as Error).message === 'busy' ? BUSY : String(e),
@@ -279,4 +343,68 @@ function cleanDiagnostics(stderr: string, root: string): string {
     .replace(/^<stdin>:/gm, 'line ')
     .replace(/^\\\\\?\\/gm, '')
     .trim()
+}
+
+// ── Click-to-source: map a point on a compiled page back to the editor's text ──
+
+/** Where a click in the preview leads. Offsets count UTF-16 code units of the editor's text. */
+export type JumpTarget =
+  | { offset: number }
+  | { url: string }
+  | { page: number; x: number; y: number }
+  | Record<string, never>
+
+export interface JumpRequest extends Omit<CompileRequest, 'format'> {
+  /** 1-based page number. */
+  page: number
+  /** Point on the page, in PostScript points from its top-left corner. */
+  x: number
+  y: number
+}
+
+/**
+ * The folio-jump helper (server/jump) lays the source out exactly as the typst CLI
+ * does and asks Typst what is under the point. Null when it is not installed.
+ */
+const JUMP_BIN: string | null = (() => {
+  const candidates = [
+    process.env.FOLIO_JUMP_BIN,
+    join(__dirname, '..', 'jump', 'target', 'release', 'folio-jump'), // a local cargo build, from src/ or dist/
+    '/usr/local/bin/folio-jump',
+  ]
+  return candidates.find((p): p is string => !!p && existsSync(p)) ?? null
+})()
+
+export const jumpAvailable = (): boolean => JUMP_BIN !== null
+
+export async function jumpTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, useLibrary = true, page, x, y }: JumpRequest): Promise<JumpTarget> {
+  if (!JUMP_BIN) throw new Error('Click-to-source is not installed on this server')
+  const built = await buildSource(content, docId, citationStyle, useLibrary)
+  const target = await withSlot(() => runJump(docId, built.source, page, x, y))
+  return 'offset' in target ? { offset: built.toContent(target.offset) } : target
+}
+
+function runJump(docId: string, source: string, page: number, x: number, y: number): Promise<JumpTarget> {
+  const root = getAssetsDir(docId)
+  return new Promise((resolve, reject) => {
+    const child = spawn(JUMP_BIN!, [root, String(page), String(x), String(y)], {
+      cwd: root,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      // The same environment as the compiler, so it finds the same fonts and package cache.
+      env: { PATH: process.env.PATH, HOME: process.env.HOME, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME, LANG: 'C.UTF-8' } as NodeJS.ProcessEnv,
+    })
+    let stdout = ''
+    let stderr = ''
+    const timer = setTimeout(() => child.kill('SIGKILL'), TIMEOUT_MS)
+    child.stdout.on('data', (chunk: Buffer) => { if (stdout.length < 64_000) stdout += chunk.toString() })
+    child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < 4_000) stderr += chunk.toString() })
+    child.stdin.on('error', () => {})
+    child.on('error', err => { clearTimeout(timer); reject(err) })
+    child.on('close', code => {
+      clearTimeout(timer)
+      if (code !== 0) { reject(new Error(cleanDiagnostics(stderr, root) || `folio-jump exited with code ${code}`)); return }
+      try { resolve(JSON.parse(stdout) as JumpTarget) } catch { reject(new Error('folio-jump returned invalid output')) }
+    })
+    child.stdin.end(source, 'utf8')
+  })
 }

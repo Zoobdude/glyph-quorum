@@ -45,12 +45,13 @@ Everything can be changed afterwards under **Admin centre** in the account menu.
 - **Admin centre**: manage users, create invite links, choose who can sign up, and review an activity log
 
 **Writing**
-- **Live preview**: compiles on the server as you type
+- **Live preview**: compiles on the server as you type; click anywhere in the preview to jump to that place in the source
 - **Files**: upload images and `.bib` files, paste images straight into the editor, and rename files with references in the source updated for you
 - **Reference library**: a personal library you can cite from any document
 - **Citations**: any of Typst's built-in bibliography styles (Harvard by default), chosen per document
 - **Slash commands**: type `/` for headings, lists, tables, images, math, code blocks and more
 - **Dark mode**, and **export** to `.typ` or PDF
+- **AI assistants**: connect Claude or any MCP client to proofread and edit, with its changes arriving as suggestions to review
 
 ## Configuration
 
@@ -126,11 +127,36 @@ Each user has a private library under **Reference library** in the account menu.
 - Each document can switch the library off.
 - DOI lookup contacts Crossref and DataCite from the server. Without internet access, add references by hand or by import.
 
+## AI assistants (MCP)
+
+Folio includes an [MCP](https://modelcontextprotocol.io) server at `/mcp`, so Claude Code, Claude Desktop, or any MCP client can work on your documents. Folio runs no AI model itself and needs no API key: the assistant runs in your client.
+
+1. Open **Account settings** from the account menu and create a token under **AI assistants**.
+2. Follow the setup shown for your client. For Claude Code:
+   ```bash
+   claude mcp add --transport http folio https://folio.example.com/mcp \
+     --header "Authorization: Bearer folio_…"
+   ```
+   Claude Desktop connects through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote); the settings page gives the config to paste.
+3. Ask, for example, "proofread my Quarterly report in Folio". The `proofread` and `improve_writing` prompts are ready-made versions of that request.
+
+| Tool | What it does |
+|---|---|
+| `list_documents`, `read_document` | Find documents and read their source, open comments and pending suggestions |
+| `suggest_changes` | Propose edits as tracked changes, one per changed word or phrase, each with an optional note. You accept or reject them in the **Changes** panel |
+| `edit_document` | Change the text directly, when you ask the assistant to make the changes itself |
+| `add_comment` | Leave a comment on a passage |
+| `check_document` | Compile with Typst and report errors |
+| `create_document` | Start a new document, e.g. a draft |
+
+The assistant acts as you: it can open the documents you can, and change only those you can edit. Its changes, comments and versions are labelled with the token's name (e.g. "Claude (Ann)"), and appear live for anyone with the document open. Revoke a token in Account settings at any time.
+
 ## Security
 
 - Passwords are hashed with scrypt and a per-password salt. Sessions are random tokens in `HttpOnly`, `SameSite=Lax` cookies (also `Secure` over HTTPS); only a hash is stored.
 - Every API call and live connection is authorised per document on the server. Viewers are read-only at the protocol level.
 - Cross-site requests and WebSocket connections are rejected; sign-in, sign-up, setup, compiling and uploads are rate limited.
+- Personal access tokens (for `/mcp`) are random and stored only as a hash. Disabling an account, an administrator resetting its password, or signing it out everywhere also revokes its tokens.
 - Disabling an account or resetting its password signs it out everywhere. The last administrator cannot be removed.
 - A strict Content-Security-Policy is sent with every response, and uploaded files are served sandboxed.
 - Typst's file access is confined to the document's folder, with a time limit and bounded concurrency.

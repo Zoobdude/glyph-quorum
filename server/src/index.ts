@@ -1,12 +1,13 @@
-import express, { type ErrorRequestHandler } from 'express'
+import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
 import { createServer, type IncomingMessage } from 'http'
 import type { Duplex } from 'stream'
-import { WebSocketServer } from 'ws'
+import { WebSocketServer, type WebSocket } from 'ws'
 import { join } from 'path'
 import { existsSync } from 'fs'
 import { hocuspocus } from './hocuspocus.js'
 import { api } from './routes/index.js'
-import { userFromRequest, trackSocket } from './auth.js'
+import { mcpRouter } from './mcp/index.js'
+import { userFromRequest, trackSocket, type User } from './auth.js'
 import { securityHeaders, requireSameOrigin, isSameOrigin, HttpError, allow } from './security.js'
 import { db, initDatabase, describeDatabase } from './db.js'
 import { loadSettings } from './settings.js'
@@ -21,16 +22,22 @@ app.disable('x-powered-by')
 app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback, linklocal, uniquelocal')
 app.use(securityHeaders)
 
-app.use('/api', requireSameOrigin, express.json({ limit: '3mb' }), api)
+// Express 5 leaves req.body undefined without a JSON body; the routes expect an object.
+const emptyBody: RequestHandler = (req, _res, next) => { req.body ??= {}; next() }
+
+app.use('/api', requireSameOrigin, express.json({ limit: '3mb' }), emptyBody, api)
+
+// AI assistants connect here with a personal access token (see src/mcp/index.ts).
+app.use(mcpRouter())
 
 // ── Serve built client ─────────────────────────────────────────────────────
 if (existsSync(CLIENT_DIST)) {
   // Vite emits content-hashed filenames under /assets, so those can be cached forever.
   app.use('/assets', express.static(join(CLIENT_DIST, 'assets'), { immutable: true, maxAge: '1y', fallthrough: false }))
   app.use(express.static(CLIENT_DIST, { index: false, maxAge: '1h' }))
-  app.get('*', (_req, res) => {
+  app.get('/{*path}', (_req, res) => {
     res.setHeader('Cache-Control', 'no-cache')
-    res.sendFile(join(CLIENT_DIST, 'index.html'))
+    res.sendFile('index.html', { root: CLIENT_DIST })
   })
 }
 
@@ -70,7 +77,29 @@ async function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): 
   wss.handleUpgrade(request, socket as any, head, ws => {
     // Per-document permissions are checked in hocuspocus.onConnect using this context.
     trackSocket(user.id, ws) // lets an admin cut this connection if the account is disabled
-    hocuspocus.handleConnection(ws as any, request, { user })
+    serveCollab(ws, request, user)
+  })
+}
+
+/** Hand a socket to Hocuspocus, which leaves the WebSocket events to its host. */
+function serveCollab(ws: WebSocket, request: IncomingMessage, user: User): void {
+  const url = new URL(request.url ?? '/ws', 'http://localhost')
+  const connection = hocuspocus.handleConnection(ws, new Request(url), { user })
+
+  // Ping so that proxies keep quiet connections open and dead peers are dropped.
+  let alive = true
+  const heartbeat = setInterval(() => {
+    if (!alive) { ws.terminate(); return }
+    alive = false
+    ws.ping()
+  }, 30_000)
+
+  ws.on('pong', () => { alive = true; connection.touch() })
+  ws.on('message', data => connection.handleMessage(data as Buffer))
+  ws.on('error', e => console.warn('[folio] WebSocket error:', e.message))
+  ws.on('close', (code, reason) => {
+    clearInterval(heartbeat)
+    connection.handleClose({ code, reason: reason.toString() })
   })
 }
 

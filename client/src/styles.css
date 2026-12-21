@@ -215,6 +215,7 @@ code { font-family: var(--mono); }
 .menu-item:disabled { opacity: .45; cursor: default; }
 .menu-item.danger, .menu-item.danger svg { color: var(--red); }
 .menu-item .check { margin-left: auto; color: var(--accent); }
+.menu-item .shortcut { margin-left: auto; padding-left: 16px; font: 11px var(--mono); color: var(--overlay); }
 .menu-sep { height: 1px; margin: 6px 4px; background: var(--line); }
 .menu-header { padding: 8px 10px 10px; }
 
@@ -295,11 +296,16 @@ code { font-family: var(--mono); }
 
 .templates { display: flex; gap: 14px; overflow-x: auto; padding: 2px 2px 20px; margin-bottom: 8px; }
 .template { flex: 0 0 122px; padding: 0; background: none; border: none; text-align: left; }
-.template .sheet { height: 156px; padding: 14px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; transition: border-color .12s, box-shadow .12s; display: flex; flex-direction: column; gap: 5px; }
+.template .sheet { aspect-ratio: 210 / 297; padding: 14px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; transition: border-color .12s, box-shadow .12s; display: flex; flex-direction: column; gap: 5px; }
 .template:hover .sheet { border-color: var(--accent); box-shadow: var(--shadow); }
+.template .sheet.thumb { padding: 0; background: #fff; }
+.template .sheet.thumb img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.template.own { position: relative; }
+.template .use { display: block; width: 100%; padding: 0; background: none; border: none; text-align: left; }
+.template .more { position: absolute; top: 4px; right: 4px; background: var(--surface); border: 1px solid var(--line); }
+.template .sheet .ph { margin: auto; color: var(--muted-icon); }
+.template-group-title { font-size: 12px; font-weight: 500; color: var(--subtext); margin: 0 0 8px; }
 .template .sheet.blank { align-items: center; justify-content: center; color: var(--accent); }
-.template .sheet i { display: block; height: 4px; border-radius: 2px; background: var(--line); }
-.template .sheet i.h { height: 7px; background: var(--line-strong); margin-bottom: 3px; }
 .template .name { margin-top: 8px; font-size: 13px; font-weight: 500; color: var(--text); }
 
 .doc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 18px; }

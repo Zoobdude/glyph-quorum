@@ -8,16 +8,20 @@ import { ShareDialog } from '../components/ShareDialog'
 import { VersionHistory } from '../components/VersionHistory'
 import { CitePicker } from '../components/CitePicker'
 import { AssetNameDialog } from '../components/AssetNameDialog'
-import { imageMarkup } from '../lib/assetDrag'
+import { imageMarkup, isImageName, splitExtension } from '../lib/assetDrag'
 import * as monaco from 'monaco-editor'
-import { Confirm, toast, toastError } from '../components/ui'
+import { Confirm, Prompt, toast, toastError } from '../components/ui'
 import { useCollab } from '../hooks/useCollab'
 import { useCompiler } from '../hooks/useCompiler'
-import { useAssets } from '../hooks/useAssets'
+import { useAssets, safeAssetName } from '../hooks/useAssets'
+import { useAutoFormat, useAutoFormatSetting } from '../hooks/useAutoFormat'
 import { api, ApiError, download, fileBase, type DocMeta } from '../lib/api'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useUser } from '../auth'
 import { APP_NAME } from '../lib/brand'
+
+/** File extension for each image type that can arrive without a usable file name. */
+const IMAGE_EXTENSIONS: Record<string, string> = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/svg+xml': '.svg' }
 
 /** Loads the document's metadata and permissions, then mounts the editor. */
 export default function EditorPage() {
@@ -68,12 +72,13 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   const canEdit = doc.role !== 'viewer'
   const collab = useCollab(doc.id, user.name, user.color, { onDisconnected })
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null)
+  const [editor, setEditor] = useState<MonacoEditor.IStandaloneCodeEditor | null>(null)
   const [content, setContent] = useState('')
   const [viewMode, setViewMode] = useState<ViewMode>(() => (window.innerWidth < 900 ? 'editor' : 'split'))
   const [fontSize, setFontSize] = useState(14)
-  const [dialog, setDialog] = useState<'share' | 'history' | 'trash' | 'cite' | null>(null)
+  const [dialog, setDialog] = useState<'share' | 'history' | 'trash' | 'cite' | 'template' | null>(null)
   // Wait for the first sync before compiling, so an empty placeholder is never rendered.
-  const { pdfBytes, error, isCompiling, recompile } = useCompiler(content, doc.id, collab.citationStyle, collab.useLibrary, collab.synced)
+  const { pdfBytes, error, isCompiling, recompile, locate } = useCompiler(content, doc.id, collab.citationStyle, collab.useLibrary, collab.synced)
   const assetStore = useAssets(doc.id)
   const [pasted, setPasted] = useState<{ file: File; url: string; extension: string; where: MonacoEditor.IEditorDecorationsCollection } | null>(null)
 
@@ -125,8 +130,19 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   const { bindEditor } = collab
   const handleMount = useCallback((ed: MonacoEditor.IStandaloneCodeEditor) => {
     editorRef.current = ed
+    setEditor(ed)
     bindEditor(ed)
   }, [bindEditor])
+
+  // Tidy your own edits after a pause. Off while suggesting edits: each tidy would show up as a suggestion.
+  const [autoFormat, setAutoFormat] = useAutoFormatSetting()
+  useAutoFormat(editor, collab.onLocalEdit, autoFormat && canEdit && !collab.trackChanges)
+  const formatDocument = useCallback(() => {
+    const ed = editorRef.current
+    if (!ed) return
+    ed.focus()
+    ed.getAction('editor.action.formatDocument')?.run()
+  }, [])
 
   const patch = useCallback(async (body: Record<string, unknown>, optimistic: Partial<DocMeta>) => {
     setDoc({ ...doc, ...optimistic })
@@ -135,7 +151,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   }, [doc, setDoc])
 
   /** File ▸ Import: a .typ file replaces the text (undoable); anything else is stored as a document file. */
-  const importFiles = useCallback(async (files: FileList) => {
+  const importFiles = useCallback(async (files: FileList | File[]) => {
     const list = Array.from(files)
     const source = list.find(f => /\.(typ|txt)$/i.test(f.name))
     const others = list.filter(f => !/\.(typ|txt)$/i.test(f.name))
@@ -154,6 +170,87 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
     }
   }, [assetStore, recompile])
 
+  /**
+   * Files dropped from the desktop: images are stored under their own name (made unique, never replacing
+   * an existing file) and inserted at the drop point, or at the cursor when dropped outside the editor.
+   * Anything else goes through File ▸ Import.
+   */
+  const dropFiles = useCallback(async (files: File[], position?: monaco.IPosition) => {
+    const ed = editorRef.current
+    if (!ed || !canEdit || !files.length) return
+    const images = files.filter(f => isImageName(f.name) || IMAGE_EXTENSIONS[f.type])
+    const others = files.filter(f => !images.includes(f))
+    if (others.length) importFiles(others)
+    const at = position ?? ed.getPosition()
+    if (!images.length || !at) return
+    // Track the drop point through edits made while the upload runs.
+    const where = ed.createDecorationsCollection([{ range: monaco.Range.fromPositions(at), options: { stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges } }])
+    const taken = new Set(assetStore.assets.map(a => a.name.toLowerCase()))
+    const stored: string[] = []
+    try {
+      for (const file of images) {
+        let [base, ext] = splitExtension(safeAssetName(file.name))
+        if (!isImageName(ext)) { base = safeAssetName(file.name) || 'image'; ext = IMAGE_EXTENSIONS[file.type] }
+        base ||= 'image'
+        for (let n = 1; ; n++) {
+          const name = n === 1 ? `${base}${ext}` : `${base}-${n}${ext}`
+          if (taken.has(name.toLowerCase())) continue
+          try { stored.push(await assetStore.create(file, name)); taken.add(name.toLowerCase()); break }
+          catch (e) { if ((e as ApiError).status !== 409 || n > 50) throw e; taken.add(name.toLowerCase()) }
+        }
+      }
+    } catch (e) { toastError(e) }
+    const range = where.getRange(0)
+    where.clear()
+    if (stored.length && range) {
+      const text = stored.map(imageMarkup).join('\n')
+      ed.pushUndoStop()
+      ed.executeEdits('drop-image', [{ range, text, forceMoveMarkers: true }])
+      ed.pushUndoStop()
+      ed.setPosition(ed.getModel()!.modifyPosition(range.getStartPosition(), text.length))
+      ed.focus()
+    }
+    if (stored.length) recompile()
+  }, [canEdit, importFiles, assetStore, recompile])
+
+  // Files dropped anywhere else on the page (preview, toolbar, sidebar outside the Files drop zone)
+  // go in at the cursor, rather than the browser navigating away to open them.
+  const dropFilesRef = useRef(dropFiles)
+  dropFilesRef.current = dropFiles
+  useEffect(() => {
+    const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const over = (e: DragEvent) => {
+      if (!isFiles(e) || e.defaultPrevented) return
+      e.preventDefault()
+      e.dataTransfer!.dropEffect = canEdit ? 'copy' : 'none'
+    }
+    const drop = (e: DragEvent) => {
+      if (!isFiles(e) || e.defaultPrevented) return
+      e.preventDefault()
+      dropFilesRef.current(Array.from(e.dataTransfer!.files))
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
+    return () => { window.removeEventListener('dragover', over); window.removeEventListener('drop', drop) }
+  }, [canEdit])
+
+  /**
+   * A click on the preview: put the cursor where that part of the document comes from.
+   * Links and other destinations come back to the preview, which follows them.
+   */
+  const onLocate = useCallback(async (page: number, x: number, y: number) => {
+    const found = await locate(page, x, y)
+    if (!found || !('offset' in found.target)) return found?.target ?? null
+    const ed = editorRef.current
+    const model = ed?.getModel()
+    if (!ed || !model) return null
+    const position = model.getPositionAt(toCurrentOffset(found.compiled, model.getValue(), found.target.offset))
+    ed.setSelection(monaco.Selection.fromPositions(position))
+    ed.revealPositionInCenterIfOutsideViewport(position, monaco.editor.ScrollType.Smooth)
+    ed.focus()
+    return null
+  }, [locate])
+
   /** Insert text at the cursor (replacing any selection), as a single undoable edit. */
   const insertText = useCallback((text: string) => {
     const ed = editorRef.current
@@ -169,6 +266,13 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
       const { id } = await api<{ id: string }>(`/docs/${doc.id}/copy`, { method: 'POST' })
       window.open(`/d/${id}`, '_blank', 'noopener')
       toast('Copy created')
+    } catch (e) { toastError(e) }
+  }
+
+  const saveAsTemplate = async (name: string) => {
+    try {
+      await api(`/docs/${doc.id}/copy`, { body: { as: 'template', title: name } })
+      toast('Saved to My templates')
     } catch (e) { toastError(e) }
   }
 
@@ -200,6 +304,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
         onShare={() => setDialog('share')}
         onHistory={() => setDialog('history')}
         onCopy={makeCopy}
+        onSaveTemplate={() => setDialog('template')}
         onTrash={() => setDialog('trash')}
         onCite={() => setDialog('cite')}
         viewMode={viewMode}
@@ -208,6 +313,9 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
         onToggleTrackChanges={collab.setTrackChanges}
         spellCheckEnabled={collab.spellCheckEnabled}
         onToggleSpellCheck={collab.setSpellCheckEnabled}
+        autoFormat={autoFormat}
+        onToggleAutoFormat={setAutoFormat}
+        onFormat={formatDocument}
       />
 
       {doc.trashedAt && (
@@ -215,6 +323,10 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
           This document is in the trash.
           <button className="btn" style={{ height: 26 }} onClick={() => patch({ trashed: false }, { trashedAt: null })}>Restore</button>
         </div>
+      )}
+
+      {doc.template && !doc.trashedAt && doc.role === 'owner' && (
+        <div className="banner" role="status">You’re editing a template. Changes apply to documents you create from it from now on.</div>
       )}
 
       <div className="ed-body">
@@ -231,6 +343,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
             onAddToDictionary={collab.addToDictionary}
             readOnly={!canEdit}
             onPasteImage={canEdit ? onPasteImage : undefined}
+            onDropFiles={canEdit ? dropFiles : undefined}
           />
           <div className="panel-foot">
             <button className="icon-btn" onClick={() => setFontSize(s => Math.max(10, s - 1))} aria-label="Smaller text">−</button>
@@ -241,7 +354,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
 
         {viewMode !== 'editor' && (
           <div className="panel">
-            <Preview pdfBytes={pdfBytes} error={error} isCompiling={isCompiling} />
+            <Preview pdfBytes={pdfBytes} error={error} isCompiling={isCompiling} onLocate={onLocate} />
           </div>
         )}
 
@@ -282,10 +395,30 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
       )}
       {dialog === 'cite' && <CitePicker onClose={() => setDialog(null)} onInsert={insertText} />}
       {dialog === 'history' && <VersionHistory docId={doc.id} canRestore={canEdit} onClose={() => setDialog(null)} />}
+      {dialog === 'template' && (
+        <Prompt title="Save as template" label="Template name" initial={title} action="Save" onClose={() => setDialog(null)} onSubmit={saveAsTemplate} />
+      )}
       {dialog === 'trash' && (
         <Confirm title="Move to trash?" action="Move to trash" danger onClose={() => setDialog(null)} onConfirm={moveToTrash}
           message={<>“{title}” will be moved to the trash and collaborators will lose access. You can restore it from the trash at any time.</>} />
       )}
     </div>
   )
+}
+
+/**
+ * Carry an offset in `compiled` (the text the preview was made from) over to `current`
+ * (what is in the editor now), which differs if anyone typed since the last compile.
+ * Offsets before or after the changed stretch move with it; inside it they go to its start.
+ */
+function toCurrentOffset(compiled: string, current: string, offset: number): number {
+  if (compiled === current) return offset
+  let prefix = 0
+  const max = Math.min(compiled.length, current.length)
+  while (prefix < max && compiled.charCodeAt(prefix) === current.charCodeAt(prefix)) prefix++
+  let suffix = 0
+  while (suffix < max - prefix && compiled.charCodeAt(compiled.length - 1 - suffix) === current.charCodeAt(current.length - 1 - suffix)) suffix++
+  if (offset <= prefix) return offset
+  if (offset >= compiled.length - suffix) return offset + current.length - compiled.length
+  return prefix
 }

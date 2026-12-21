@@ -26,6 +26,7 @@ interface Props {
   onShare: () => void
   onHistory: () => void
   onCopy: () => void
+  onSaveTemplate: () => void
   onTrash: () => void
   onCite: () => void
   viewMode: ViewMode
@@ -34,6 +35,9 @@ interface Props {
   onToggleTrackChanges: (on: boolean) => void
   spellCheckEnabled: boolean
   onToggleSpellCheck: (on: boolean) => void
+  autoFormat: boolean
+  onToggleAutoFormat: (on: boolean) => void
+  onFormat: () => void
 }
 
 export function Toolbar(p: Props) {
@@ -83,6 +87,7 @@ export function Toolbar(p: Props) {
           <div className="menu-sep" />
           <MenuItem icon="history" onClick={p.onHistory}>Version history</MenuItem>
           <MenuItem icon="copy" onClick={p.onCopy}>Make a copy</MenuItem>
+          <MenuItem icon="book" onClick={p.onSaveTemplate}>Save as template</MenuItem>
           {doc.role === 'owner' && <>
             <div className="menu-sep" />
             <MenuItem icon="trash" danger onClick={p.onTrash}>Move to trash</MenuItem>
@@ -97,6 +102,9 @@ export function Toolbar(p: Props) {
             <div className="menu-sep" />
             <MenuItem icon="edit" checked={p.trackChanges} onClick={() => p.onToggleTrackChanges(!p.trackChanges)}>Track changes (suggest edits)</MenuItem>
             <MenuItem icon="book" checked={p.spellCheckEnabled} onClick={() => p.onToggleSpellCheck(!p.spellCheckEnabled)}>Spell check</MenuItem>
+            <div className="menu-sep" />
+            <MenuItem icon="format" shortcut="Shift+Alt+F" onClick={p.onFormat}>Format document</MenuItem>
+            <MenuItem icon="format" checked={p.autoFormat} onClick={() => p.onToggleAutoFormat(!p.autoFormat)}>Format as you type</MenuItem>
           </>}>
             Tools<Icon name="chevron" size={14} />
           </MenuButton>

@@ -21,7 +21,7 @@ const role = (v: unknown): User['role'] => {
 
 /** The account named in the URL. */
 async function target(req: Request): Promise<UserRecord> {
-  const user = ID_RE.test(req.params.userId) ? await getUser(req.params.userId) : undefined
+  const user = ID_RE.test(String(req.params.userId)) ? await getUser(String(req.params.userId)) : undefined
   if (!user) throw new HttpError(404, 'User not found')
   return user
 }
@@ -132,7 +132,7 @@ admin.post('/admin/invites', rateLimit('admin-invite', 120, 3600_000, byUser), h
 }))
 
 admin.delete('/admin/invites/:inviteId', h(async (req, res) => {
-  if (!ID_RE.test(req.params.inviteId) || !await revokeInvite(req.params.inviteId)) throw new HttpError(404, 'Invite not found')
+  if (!ID_RE.test(String(req.params.inviteId)) || !await revokeInvite(String(req.params.inviteId))) throw new HttpError(404, 'Invite not found')
   await audit(me(req), 'invite.revoked')
   res.json({ ok: true })
 }))

@@ -9,6 +9,10 @@ const backend = process.env.VITE_BACKEND ?? 'http://localhost:3000'
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    // y-monaco still imports the path monaco-editor used before 0.55.
+    alias: { 'monaco-editor/esm/vs/editor/editor.api.js': 'monaco-editor/editor/editor.api.js' },
+  },
   optimizeDeps: {
     include: ['pdfjs-dist'],
   },
@@ -18,6 +22,7 @@ export default defineConfig({
     proxy: {
       '/api': { target: backend },
       '/ws': { target: backend, ws: true },
+      '/mcp': { target: backend },
     },
   },
   build: {

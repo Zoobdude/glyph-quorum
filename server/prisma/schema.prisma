@@ -38,6 +38,7 @@ model User {
   docState    DocUser[]
   invites     Invite[]
   refs        Ref[]
+  tokens      AccessToken[]
 
   @@map("users")
 }
@@ -53,6 +54,20 @@ model Session {
   @@map("sessions")
 }
 
+/// Personal access tokens, used by AI assistants and other tools to reach /mcp. Only the hash is stored.
+model AccessToken {
+  id         String  @id
+  tokenHash  String  @unique @map("token_hash")
+  userId     String  @map("user_id")
+  name       String
+  createdAt  BigInt  @map("created_at")
+  lastUsedAt BigInt? @map("last_used_at")
+  user       User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "access_tokens_user")
+  @@map("access_tokens")
+}
+
 model Document {
   id         String  @id
   ownerId    String  @map("owner_id")
@@ -61,6 +76,10 @@ model Document {
   createdAt  BigInt  @map("created_at")
   updatedAt  BigInt  @map("updated_at")
   trashedAt  BigInt? @map("trashed_at")
+  /// Created from nothing or from a template and not yet changed: left out of every list, and later deleted.
+  draft      Boolean @default(false)
+  /// One of the owner's own templates, listed apart from their documents.
+  template   Boolean @default(false)
   owner      User    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
   state    DocState?

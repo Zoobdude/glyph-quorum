@@ -30,7 +30,7 @@ export function password(v: unknown, field = 'Password'): string {
 
 /** Resolve the document in the URL (`:id`) and check the caller holds at least `min` on it. */
 export async function access(req: Request, min: Role = 'viewer'): Promise<{ doc: DocRow; role: Role }> {
-  const id = req.params.id
+  const id = String(req.params.id)
   const found = ID_RE.test(id) ? await getAccess(me(req).id, id) : null
   // 404 for both "missing" and "no access", so document ids cannot be probed.
   if (!found) throw new HttpError(404, 'Document not found')

@@ -5,8 +5,8 @@ export const ASSET_DRAG_TYPE = 'application/x-folio-asset'
 
 export const isImageName = (name: string) => /\.(png|jpe?g|gif|webp|svg)$/i.test(name)
 
-/** Typst markup that places an uploaded image. */
-export const imageMarkup = (name: string) => `#image("${name}", width: 80%)`
+/** Typst markup that places an uploaded image, centred. */
+export const imageMarkup = (name: string) => `#align(center, image("${name}", width: 80%))`
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 

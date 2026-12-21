@@ -9,7 +9,7 @@ export const versions = Router()
 const router = versions
 
 const version = async (req: Request, docId: string) => {
-  const v = /^\d{1,12}$/.test(req.params.version) ? await getVersion(docId, Number(req.params.version)) : undefined
+  const v = /^\d{1,12}$/.test(String(req.params.version)) ? await getVersion(docId, Number(String(req.params.version))) : undefined
   if (!v) throw new HttpError(404, 'Version not found')
   return v
 }

@@ -1,0 +1,20 @@
+[package]
+name = "folio-jump"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Maps a click in the compiled PDF back to a position in the Typst source"
+
+# Keep these in step with TYPST_VERSION in the Dockerfiles: the click is resolved
+# against this crate's layout, so it must match the PDF the typst CLI produced.
+[dependencies]
+typst = "=0.15.1"
+typst-layout = "=0.15.1"
+typst-ide = "=0.15.1"
+typst-kit = { version = "=0.15.1", features = ["embedded-fonts", "scan-fonts", "system-packages", "datetime"] }
+serde_json = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

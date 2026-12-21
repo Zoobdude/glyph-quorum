@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, thumbUrl, timeAgo, type DocMeta, type DocView } from '../lib/api'
 import { Link, useNavigate } from 'react-router-dom'
-import { TEMPLATES } from '../lib/templates'
+import { TEMPLATES, TEMPLATE_GROUPS } from '../lib/templates'
 import { APP_NAME } from '../lib/brand'
 import { Logo } from '../components/Logo'
 import { AccountMenu, useUser } from '../auth'
 import { Confirm, Icon, Menu, MenuItem, Prompt, toast, toastError, type IconName } from '../components/ui'
 import { ShareDialog } from '../components/ShareDialog'
 
-const VIEWS: { id: DocView; label: string; icon: IconName; empty: [string, string] }[] = [
+const VIEWS: { id: Exclude<DocView, 'templates'>; label: string; icon: IconName; empty: [string, string] }[] = [
   { id: 'mine',    label: 'My documents',   icon: 'file',  empty: ['No documents yet', 'Create a document or drop a .typ file here to get started.'] },
   { id: 'shared',  label: 'Shared with me', icon: 'users', empty: ['Nothing shared with you yet', 'Documents other people share with you will appear here.'] },
   { id: 'recent',  label: 'Recent',         icon: 'clock', empty: ['No recent documents', 'Documents you open will appear here.'] },
@@ -19,7 +19,7 @@ const VIEWS: { id: DocView; label: string; icon: IconName; empty: [string, strin
 type Sort = 'modified' | 'title'
 type Layout = 'grid' | 'list'
 type Dialog =
-  | { kind: 'rename' | 'share' | 'delete'; doc: DocMeta }
+  | { kind: 'rename' | 'share' | 'delete' | 'template'; doc: DocMeta }
   | null
 
 const stored = <T extends string>(key: string, fallback: T): T => {
@@ -37,6 +37,7 @@ export function Dashboard() {
   const [menu, setMenu] = useState<{ doc: DocMeta; anchor: HTMLElement | { x: number; y: number } } | null>(null)
   const [dialog, setDialog] = useState<Dialog>(null)
   const [dragging, setDragging] = useState(false)
+  const [templates, setTemplates] = useState<DocMeta[]>([])
   const fileInput = useRef<HTMLInputElement>(null)
   const requestId = useRef(0)
 
@@ -61,6 +62,12 @@ export function Dashboard() {
     return () => document.removeEventListener('visibilitychange', onFocus)
   }, [load])
 
+  const loadTemplates = useCallback(async () => {
+    try { setTemplates((await api<{ docs: DocMeta[] }>('/docs?view=templates')).docs) }
+    catch (e) { toastError(e) }
+  }, [])
+  useEffect(() => { if (view === 'mine') loadTemplates() }, [view, loadTemplates])
+
   const visible = useMemo(() => {
     if (!docs) return null
     const q = query.trim().toLowerCase()
@@ -72,10 +79,24 @@ export function Dashboard() {
 
   // ── Actions ────────────────────────────────────────────────────────────────
 
-  const create = async (title?: string, content?: string) => {
+  // New documents start as drafts: nothing is saved to your lists until you change something.
+  const create = async (title?: string, content?: string, template = false) => {
     try {
-      const { id } = await api<{ id: string }>('/docs', { body: { title, content } })
+      const { id } = await api<{ id: string }>('/docs', { body: { title, content, draft: true, template } })
       navigate(`/d/${id}`)
+    } catch (e) { toastError(e) }
+  }
+  const createFromOwn = async (doc: DocMeta) => {
+    try {
+      const { id } = await api<{ id: string }>(`/docs/${doc.id}/copy`, { body: { as: 'document' } })
+      navigate(`/d/${id}`)
+    } catch (e) { toastError(e) }
+  }
+  const saveAsTemplate = async (doc: DocMeta, title: string) => {
+    try {
+      await api(`/docs/${doc.id}/copy`, { body: { as: 'template', title } })
+      toast('Saved to My templates')
+      loadTemplates()
     } catch (e) { toastError(e) }
   }
 
@@ -96,8 +117,9 @@ export function Dashboard() {
   /** Apply a change optimistically, then confirm with the server (reloading on failure). */
   const mutate = async (update: (docs: DocMeta[]) => DocMeta[], call: () => Promise<unknown>, done?: string) => {
     setDocs(d => d && update(d))
+    setTemplates(update)
     try { await call(); if (done) toast(done) }
-    catch (e) { toastError(e); load() }
+    catch (e) { toastError(e); load(); loadTemplates() }
   }
   const patch = (doc: DocMeta, body: Partial<Pick<DocMeta, 'title' | 'starred'>> & { trashed?: boolean }, update: (docs: DocMeta[]) => DocMeta[], done?: string) =>
     mutate(update, () => api(`/docs/${doc.id}`, { method: 'PATCH', body }), done)
@@ -152,21 +174,46 @@ export function Dashboard() {
         {view === 'mine' && !query && (
           <section aria-label="Start a new document">
             <h2 className="section-title">Start a new document</h2>
-            <div className="templates">
-              <button className="template" onClick={() => create()}>
-                <div className="sheet blank"><Icon name="plus" size={34} /></div>
-                <div className="name">Blank</div>
-              </button>
-              {TEMPLATES.map(t => (
-                <button key={t.id} className="template" onClick={() => create(t.title, t.content)}>
-                  <div className="sheet" aria-hidden="true">
-                    <i className="h" style={{ width: '62%' }} />
-                    {[92, 100, 84, 96, 70, 100, 88, 94, 60].map((w, i) => <i key={i} style={{ width: `${w}%` }} />)}
-                  </div>
-                  <div className="name">{t.name}</div>
+            <div className="template-group">
+              <h3 className="template-group-title">My templates</h3>
+              <div className="templates">
+                <button className="template" onClick={() => create('Untitled template', '', true)} title="Write a template from scratch">
+                  <div className="sheet blank"><Icon name="plus" size={34} /></div>
+                  <div className="name">New template</div>
                 </button>
-              ))}
+                {templates.map(t => (
+                  <div key={t.id} className="template own" onContextMenu={e => { e.preventDefault(); openMenu(t, { x: e.clientX, y: e.clientY }) }}>
+                    <button className="use" onClick={() => createFromOwn(t)} title={`New document from ${t.title}`}>
+                      <div className="sheet thumb" aria-hidden="true"><Thumb doc={t} /></div>
+                      <div className="name truncate">{t.title}</div>
+                    </button>
+                    <button className="icon-btn more" aria-label={`Actions for template ${t.title}`} onClick={e => openMenu(t, e.currentTarget)}><Icon name="more" /></button>
+                  </div>
+                ))}
+              </div>
             </div>
+            {TEMPLATE_GROUPS.map((group, gi) => (
+              <div key={group} className="template-group">
+                <h3 className="template-group-title">{group}</h3>
+                <div className="templates">
+                  {gi === 0 && (
+                    <button className="template" onClick={() => create()} title="An empty document">
+                      <div className="sheet blank"><Icon name="plus" size={34} /></div>
+                      <div className="name">Blank</div>
+                    </button>
+                  )}
+                  {TEMPLATES.filter(t => t.group === group).map(t => (
+                    <button key={t.id} className="template" onClick={() => create(t.title, t.content)}
+                      title={t.description} aria-label={`${t.name}: ${t.description}`}>
+                      <div className="sheet thumb" aria-hidden="true">
+                        <img src={`/templates/${t.id}.png`} alt="" loading="lazy" draggable={false} />
+                      </div>
+                      <div className="name">{t.name}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
           </section>
         )}
 
@@ -221,12 +268,19 @@ export function Dashboard() {
           {m.trashedAt ? <>
             <MenuItem icon="restore" onClick={() => patch(m, { trashed: false }, without(m), 'Document restored')}>Restore</MenuItem>
             <MenuItem icon="trash" danger onClick={() => setDialog({ kind: 'delete', doc: m })}>Delete forever</MenuItem>
+          </> : m.template && m.ownerId === user.id ? <>
+            <MenuItem icon="file" onClick={() => createFromOwn(m)}>New document from template</MenuItem>
+            <MenuItem icon="edit" onClick={() => open(m)}>Edit template</MenuItem>
+            <MenuItem icon="edit" onClick={() => setDialog({ kind: 'rename', doc: m })}>Rename</MenuItem>
+            <div className="menu-sep" />
+            <MenuItem icon="trash" danger onClick={() => patch(m, { trashed: true }, without(m), 'Template moved to trash')}>Move to trash</MenuItem>
           </> : <>
             <MenuItem icon="file" onClick={() => open(m)}>Open</MenuItem>
             <MenuItem icon="external" onClick={() => window.open(`/d/${m.id}`, '_blank', 'noopener')}>Open in new tab</MenuItem>
             <div className="menu-sep" />
             {m.role !== 'viewer' && <MenuItem icon="edit" onClick={() => setDialog({ kind: 'rename', doc: m })}>Rename</MenuItem>}
             <MenuItem icon="copy" onClick={() => duplicate(m)}>Make a copy</MenuItem>
+            <MenuItem icon="book" onClick={() => setDialog({ kind: 'template', doc: m })}>Save as template</MenuItem>
             <MenuItem icon="share" onClick={() => setDialog({ kind: 'share', doc: m })}>{m.role === 'owner' ? 'Share' : 'See who has access'}</MenuItem>
             <MenuItem icon="star" onClick={() => toggleStar(m)}>{m.starred ? 'Remove star' : 'Add star'}</MenuItem>
             {m.role === 'owner' && <>
@@ -238,8 +292,12 @@ export function Dashboard() {
       )}
 
       {dialog?.kind === 'rename' && (
-        <Prompt title="Rename document" label="Title" initial={dialog.doc.title} action="Rename" onClose={() => setDialog(null)}
+        <Prompt title={dialog.doc.template ? 'Rename template' : 'Rename document'} label="Title" initial={dialog.doc.title} action="Rename" onClose={() => setDialog(null)}
           onSubmit={title => patch(dialog.doc, { title }, replace(dialog.doc, { title }))} />
+      )}
+      {dialog?.kind === 'template' && (
+        <Prompt title="Save as template" label="Template name" initial={dialog.doc.title} action="Save" onClose={() => setDialog(null)}
+          onSubmit={title => saveAsTemplate(dialog.doc, title)} />
       )}
       {dialog?.kind === 'share' && <ShareDialog doc={dialog.doc} canManage={dialog.doc.role === 'owner'} onClose={() => { setDialog(null); load() }} />}
       {dialog?.kind === 'delete' && (
@@ -291,7 +349,7 @@ const DocCard = React.memo(function DocCard({ doc, mine, onOpen, onMenu, onStar 
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="t truncate" title={doc.title}>{doc.title}</div>
           <div className="s truncate">
-            {doc.trashedAt ? `Trashed ${timeAgo(doc.trashedAt)}` : `Edited ${timeAgo(doc.updatedAt)}`}
+            {doc.trashedAt ? `${doc.template ? 'Template · ' : ''}Trashed ${timeAgo(doc.trashedAt)}` : `Edited ${timeAgo(doc.updatedAt)}`}
             {!mine && ` · ${doc.ownerName}`}
           </div>
         </div>

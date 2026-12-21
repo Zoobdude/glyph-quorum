@@ -33,6 +33,7 @@ const PATHS = {
   cloud: 'M7 18a4.500 4.500 0 0 1-.500-9 6 6 0 0 1 11.600 1.500A3.800 3.800 0 0 1 17.500 18zM9.500 13.500l2 2 3.500-3.500',
   cloudOff: 'M7 18a4.500 4.500 0 0 1-.500-9 6 6 0 0 1 11.600 1.500A3.800 3.800 0 0 1 17.500 18zM10 12l4 4M14 12l-4 4',
   chevron: 'M6 9l6 6 6-6',
+  format: 'M4 6h16M8 10h12M8 14h12M4 18h16',
   eye: 'M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
   shield: 'M12 3l7 3v5.500c0 4.500-3 8-7 9.500-4-1.500-7-5-7-9.500V6zM9 12l2.200 2.200L15.200 10',
   sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.500v2M12 19.500v2M4.600 4.600l1.400 1.400M18 18l1.400 1.400M2.500 12h2M19.500 12h2M4.600 19.400L6 18M18 6l1.400-1.400',
@@ -139,13 +140,16 @@ export function Menu({ anchor, onClose, align = 'left', children }: MenuProps) {
   )
 }
 
-export function MenuItem({ icon, children, onClick, danger, disabled, checked }: {
+export function MenuItem({ icon, children, onClick, danger, disabled, checked, shortcut }: {
   icon?: IconName; children: React.ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean; checked?: boolean
+  /** Keyboard shortcut shown at the right edge, e.g. "Shift+Alt+F". */
+  shortcut?: string
 }) {
   return (
     <button className={`menu-item${danger ? ' danger' : ''}`} role="menuitem" disabled={disabled} onClick={onClick}>
       {icon && <Icon name={icon} size={16} />}
       <span className="truncate">{children}</span>
+      {shortcut && <kbd className="shortcut">{shortcut}</kbd>}
       {checked && <span className="check"><Icon name="check" size={16} /></span>}
     </button>
   )
