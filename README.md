@@ -125,7 +125,8 @@ Each user has a private library under **Reference library** in the account menu.
 - Only the entries a document cites are used; the rest of a library is never exposed to collaborators.
 - A `.bib` file uploaded to a document takes priority over library entries with the same key.
 - Each document can switch the library off.
-- DOI lookup contacts Crossref and DataCite from the server. Without internet access, add references by hand or by import.
+- Add a reference from a link or a DOI: Folio reads the title, author, date and website from the page and shows them for you to check. In a document, type `/cite` (or use **Refs → Cite or add**) and paste the link to add and cite it in one go; if the cursor is on a link in the text, that link is used and replaced by the citation.
+- DOI lookup contacts Crossref and DataCite from the server, and link lookup opens the page itself. Only pages on the public internet are opened, never addresses on the server's own network. Some websites turn away automated visitors; the link is still filled in and the rest can be typed. Without internet access, add references by hand or by import.
 
 ## AI assistants (MCP)
 

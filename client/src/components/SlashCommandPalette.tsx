@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { SLASH_COMMANDS, CATEGORY_LABELS, type SlashCommand } from '../lib/slashCommands'
 
 interface Props {
@@ -43,7 +44,8 @@ export function SlashCommandPalette({ open, x, y, commands, selectedIndex, onSel
 
   let runningIndex = 0
 
-  return (
+  // Rendered outside the editor's panel, which would otherwise put it underneath the preview.
+  return createPortal(
     <>
       {/* Invisible backdrop to catch outside clicks */}
       <div
@@ -168,7 +170,8 @@ export function SlashCommandPalette({ open, x, y, commands, selectedIndex, onSel
           <Hint keys={['Esc']} label="close" />
         </div>
       </div>
-    </>
+    </>,
+    document.body,
   )
 }
 

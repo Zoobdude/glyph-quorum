@@ -178,11 +178,14 @@ export function Modal({ title, onClose, children, footer, width }: {
   title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; width?: number
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  // Callers pass a new function on every render; that must not move the focus while someone is typing.
+  const close = useRef(onClose)
+  close.current = onClose
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { onClose(); return }
+      if (e.key === 'Escape') { close.current(); return }
       if (e.key !== 'Tab' || !ref.current) return
       // Keep keyboard focus inside the dialog.
       const focusable = ref.current.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, textarea, a[href]')
@@ -196,7 +199,7 @@ export function Modal({ title, onClose, children, footer, width }: {
       (ref.current?.querySelector<HTMLElement>('[autofocus], input, select, textarea') ?? ref.current)?.focus()
     }
     return () => { document.removeEventListener('keydown', key); previous?.focus?.() }
-  }, [onClose])
+  }, [])
 
   return createPortal(
     <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>

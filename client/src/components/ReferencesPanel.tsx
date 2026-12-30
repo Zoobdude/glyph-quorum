@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import type { editor as MonacoEditor } from 'monaco-editor'
 import { api, type Reference } from '../lib/api'
-import { authorsShort, plain, yearOf } from '../lib/refs'
+import { authorsShort, plain, yearOf, onLibraryChanged } from '../lib/refs'
 import { CITATION_STYLES, DEFAULT_CITATION_STYLE, styleLabel, type CitationStyle } from '../lib/citationStyles'
 import { Icon } from './ui'
 
@@ -32,8 +32,10 @@ export function ReferencesPanel({ content, citationStyle, onCitationStyleChange,
   const [library, setLibrary] = useState<Reference[] | null>(null)
   useEffect(() => {
     let live = true
-    api<{ refs: Reference[] }>('/refs').then(r => { if (live) setLibrary(r.refs) }).catch(() => { if (live) setLibrary([]) })
-    return () => { live = false }
+    const load = () => api<{ refs: Reference[] }>('/refs').then(r => { if (live) setLibrary(r.refs) }).catch(() => { if (live) setLibrary(cur => cur ?? []) })
+    load()
+    const stop = onLibraryChanged(load)
+    return () => { live = false; stop() }
   }, [])
 
   const keys = useMemo(() => citedKeys(content), [content])
@@ -74,7 +76,7 @@ export function ReferencesPanel({ content, citationStyle, onCitationStyleChange,
 
       {canEdit && (
         <div className="refs-actions">
-          <button className="btn btn-primary" onClick={onCite}><Icon name="quote" size={14} />Insert citation</button>
+          <button className="btn btn-primary" onClick={onCite} title="Cite from your library, or add a new reference from a link"><Icon name="quote" size={14} />Cite or add</button>
           <a className="btn" href="/references" target="_blank" rel="noopener" title="Open your reference library"><Icon name="external" size={14} />Library</a>
         </div>
       )}

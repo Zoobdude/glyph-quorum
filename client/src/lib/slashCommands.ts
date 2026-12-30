@@ -5,6 +5,8 @@ export interface SlashCommand {
   icon: string
   category: 'headings' | 'text' | 'structure' | 'media' | 'advanced'
   snippet: string
+  /** Opens something instead of inserting a snippet. */
+  action?: 'cite'
   keywords: string[]
 }
 
@@ -18,6 +20,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { id: 'bold', label: 'Bold', description: '*bold text*', icon: 'B', category: 'text', snippet: '*${1:bold}*$0', keywords: ['bold', 'strong', 'b'] },
   { id: 'italic', label: 'Italic', description: '_italic text_', icon: 'I', category: 'text', snippet: '_${1:italic}_$0', keywords: ['italic', 'em', 'i'] },
   { id: 'link', label: 'Link', description: 'Hyperlink with label', icon: '↗', category: 'text', snippet: '#link("${1:https://}")[$2]$0', keywords: ['link', 'url', 'href', 'a'] },
+  { id: 'cite', label: 'Citation', description: 'Cite, or add from a link', icon: '@', category: 'text', snippet: '', action: 'cite', keywords: ['cite', 'citation', 'reference', 'source', 'link', 'url', 'doi'] },
   { id: 'highlight', label: 'Highlight', description: 'Highlighted text', icon: '◐', category: 'text', snippet: '#highlight[${1:text}]$0', keywords: ['highlight', 'mark'] },
   { id: 'strike', label: 'Strikethrough', description: 'Struck-out text', icon: 'S̶', category: 'text', snippet: '#strike[${1:text}]$0', keywords: ['strike', 'strikethrough', 'del'] },
 

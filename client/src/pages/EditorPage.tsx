@@ -7,6 +7,7 @@ import { Sidebar } from '../components/Sidebar'
 import { ShareDialog } from '../components/ShareDialog'
 import { VersionHistory } from '../components/VersionHistory'
 import { CitePicker } from '../components/CitePicker'
+import { isLinkOrDoi } from '../lib/refs'
 import { AssetNameDialog } from '../components/AssetNameDialog'
 import { imageMarkup, isImageName, splitExtension } from '../lib/assetDrag'
 import * as monaco from 'monaco-editor'
@@ -297,7 +298,32 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
     setTimeout(() => ed.focus(), 0)
   }, [])
 
-  const openCite = useCallback(() => setDialog('cite'), [])
+  const [citeQuery, setCiteQuery] = useState('')
+  /** Open the citation dialog. A link that is selected or under the cursor is looked up and replaced by its citation. */
+  const openCite = useCallback(() => {
+    const ed = editorRef.current
+    const model = ed?.getModel()
+    const sel = ed?.getSelection()
+    let link = ''
+    if (ed && model && sel) {
+      if (!sel.isEmpty()) {
+        const text = model.getValueInRange(sel).trim()
+        if (isLinkOrDoi(text)) link = text
+      } else {
+        // Only links standing on their own: one inside #link("…") or a comment is part of something else.
+        const line = model.getLineContent(sel.startLineNumber)
+        for (const m of line.matchAll(/(?<=^|[\s([])(https?:\/\/|www\.)[^\s"<>()[\]]+/gi)) {
+          const text = m[0].replace(/[.,;:!?'*_]+$/, '')
+          const from = m.index + 1
+          if (sel.startColumn < from || sel.startColumn > from + text.length || !isLinkOrDoi(text)) continue
+          link = text
+          ed.setSelection(new monaco.Range(sel.startLineNumber, from, sel.startLineNumber, from + text.length))
+        }
+      }
+    }
+    setCiteQuery(link)
+    setDialog('cite')
+  }, [])
   const closeSidebar = useCallback(() => setSidebarOpen(false), [setSidebarOpen])
 
   const makeCopy = async () => {
@@ -345,7 +371,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
         onCopy={makeCopy}
         onSaveTemplate={() => setDialog('template')}
         onTrash={() => setDialog('trash')}
-        onCite={() => setDialog('cite')}
+        onCite={openCite}
         viewMode={viewMode}
         onViewMode={setViewMode}
         trackChanges={collab.trackChanges}
@@ -384,6 +410,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
             dictionary={collab.dictionary}
             onAddToDictionary={collab.addToDictionary}
             readOnly={!canEdit}
+            onCite={openCite}
             onPasteImage={canEdit ? onPasteImage : undefined}
             onDropFiles={canEdit ? dropFiles : undefined}
           />
@@ -437,7 +464,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
           note="Saved to this document's files and inserted at the cursor."
           onSubmit={savePasted} onClose={closePasted} />
       )}
-      {dialog === 'cite' && <CitePicker onClose={() => setDialog(null)} onInsert={insertText} />}
+      {dialog === 'cite' && <CitePicker initialQuery={citeQuery} onClose={() => setDialog(null)} onInsert={insertText} />}
       {dialog === 'history' && <VersionHistory docId={doc.id} canRestore={canEdit} onClose={() => setDialog(null)} />}
       {dialog === 'template' && (
         <Prompt title="Save as template" label="Template name" initial={title} action="Save" onClose={() => setDialog(null)} onSubmit={saveAsTemplate} />
