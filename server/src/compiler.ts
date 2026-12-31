@@ -87,9 +87,10 @@ interface Edit { start: number; end: number; text: string }
 
 /**
  * Typst source built from the editor's text, with a way back: `toContent` turns an
- * offset in `source` into the matching offset in the editor's text.
+ * offset in `source` into the matching offset in the editor's text. `isAdded`: is it in
+ * something added to the text, rather than put in place of a part of it?
  */
-export interface BuiltSource { source: string; toContent: (offset: number) => number }
+export interface BuiltSource { source: string; toContent: (offset: number) => number; isAdded: (offset: number) => boolean }
 
 function applyEdits(content: string, edits: Edit[]): BuiltSource {
   let source = ''
@@ -113,7 +114,8 @@ function applyEdits(content: string, edits: Edit[]): BuiltSource {
     }
     return Math.max(0, Math.min(content.length, offset - delta))
   }
-  return { source, toContent }
+  const isAdded = (offset: number) => spans.some((s, i) => edits[i].start === edits[i].end && offset >= s.from && offset < s.to)
+  return { source, toContent, isAdded }
 }
 
 /**
@@ -187,7 +189,7 @@ async function buildSource(content: string, docId: string, citationStyle: Citati
     for (const e of entries) keys.add(e.key)
     libraryBib = formatBibtex(entries)
   }
-  if (bibFiles.length === 0 && !libraryBib) return { source: content, toContent: offset => Math.min(offset, content.length) }
+  if (bibFiles.length === 0 && !libraryBib) return { source: content, toContent: offset => Math.min(offset, content.length), isAdded: () => false }
 
   // A bibliography is generated below, governed by the document's citation style setting,
   // so hand-written #bibliography(...) calls are dropped (Typst rejects duplicates). The
@@ -257,11 +259,15 @@ const cache = new Map<string, { key: string; result: CompileResult }>()
 const CACHE_DOCS = 48
 onLibraryChange(() => cache.clear())
 
-export function compileTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, format = 'pdf', useLibrary = true }: CompileRequest): Promise<CompileResult> {
-  const key = createHash('sha1')
-    .update(`${docId}\0${format}\0${citationStyle}\0${assetVersions.get(docId) ?? 0}\0${useLibrary ? libraryVersion() : 'off'}\0`)
+/** Identifies everything a result depends on. */
+const cacheKey = (docId: string, output: string, content: string, citationStyle: CitationStyle, useLibrary: boolean): string =>
+  createHash('sha1')
+    .update(`${docId}\0${output}\0${citationStyle}\0${assetVersions.get(docId) ?? 0}\0${useLibrary ? libraryVersion() : 'off'}\0`)
     .update(content)
     .digest('base64')
+
+export function compileTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, format = 'pdf', useLibrary = true }: CompileRequest): Promise<CompileResult> {
+  const key = cacheKey(docId, format, content, citationStyle, useLibrary)
 
   if (format === 'pdf') {
     const hit = cache.get(docId)
@@ -380,14 +386,38 @@ export const jumpAvailable = (): boolean => JUMP_BIN !== null
 export async function jumpTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, useLibrary = true, page, x, y }: JumpRequest): Promise<JumpTarget> {
   if (!JUMP_BIN) throw new Error('Click-to-source is not installed on this server')
   const built = await buildSource(content, docId, citationStyle, useLibrary)
-  const target = await withSlot(() => runJump(docId, built.source, page, x, y))
+  const target = await withSlot(() => runJump<JumpTarget>(docId, built.source, [getAssetsDir(docId), String(page), String(x), String(y)]))
   return 'offset' in target ? { offset: built.toContent(target.offset) } : target
 }
 
-function runJump(docId: string, source: string, page: number, x: number, y: number): Promise<JumpTarget> {
+/** Where a line on the pages starts in the editor's text: [offset, page (1-based), y of its baseline in pt]. */
+export type Placement = [offset: number, page: number, y: number]
+
+/** Collaborators working on the same text share one run, as they do its PDF. */
+const placements = new Map<string, { key: string; result: Promise<Placement[]> }>()
+
+/** Where everything in the document ended up on its pages, in the order of the text. */
+export function placementsTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, useLibrary = true }: Omit<CompileRequest, 'format'>): Promise<Placement[]> {
+  if (!JUMP_BIN) return Promise.reject(new Error('Click-to-source is not installed on this server'))
+  const key = cacheKey(docId, 'map', content, citationStyle, useLibrary)
+  const hit = placements.get(docId)
+  if (hit?.key === key) return hit.result
+  const result = (async () => {
+    const built = await buildSource(content, docId, citationStyle, useLibrary)
+    const { map } = await withSlot(() => runJump<{ map: Placement[] }>(docId, built.source, ['map', getAssetsDir(docId)]))
+    return map.filter(([offset]) => !built.isAdded(offset)).map(([offset, page, y]): Placement => [built.toContent(offset), page, y])
+  })()
+  placements.delete(docId)
+  placements.set(docId, { key, result })
+  if (placements.size > CACHE_DOCS) placements.delete(placements.keys().next().value as string)
+  result.catch(() => { if (placements.get(docId)?.key === key) placements.delete(docId) })
+  return result
+}
+
+function runJump<T>(docId: string, source: string, args: string[]): Promise<T> {
   const root = getAssetsDir(docId)
   return new Promise((resolve, reject) => {
-    const child = spawn(JUMP_BIN!, [root, String(page), String(x), String(y)], {
+    const child = spawn(JUMP_BIN!, args, {
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],
       // The same environment as the compiler, so it finds the same fonts and package cache.
@@ -396,14 +426,14 @@ function runJump(docId: string, source: string, page: number, x: number, y: numb
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), TIMEOUT_MS)
-    child.stdout.on('data', (chunk: Buffer) => { if (stdout.length < 64_000) stdout += chunk.toString() })
+    child.stdout.on('data', (chunk: Buffer) => { if (stdout.length < 8_000_000) stdout += chunk.toString() })
     child.stderr.on('data', (chunk: Buffer) => { if (stderr.length < 4_000) stderr += chunk.toString() })
     child.stdin.on('error', () => {})
     child.on('error', err => { clearTimeout(timer); reject(err) })
     child.on('close', code => {
       clearTimeout(timer)
       if (code !== 0) { reject(new Error(cleanDiagnostics(stderr, root) || `folio-jump exited with code ${code}`)); return }
-      try { resolve(JSON.parse(stdout) as JumpTarget) } catch { reject(new Error('folio-jump returned invalid output')) }
+      try { resolve(JSON.parse(stdout) as T) } catch { reject(new Error('folio-jump returned invalid output')) }
     })
     child.stdin.end(source, 'utf8')
   })

@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { api, apiBytes, ApiError } from '../lib/api'
+import type { Placement, PlacementMap } from '../lib/placements'
 import { DEFAULT_CITATION_STYLE, type CitationStyle } from '../lib/citationStyles'
 
 /** Groups settings changed together. The caller already waits for a pause in typing before `content` changes. */
@@ -79,5 +80,14 @@ export function useCompiler(content: string, docId: string, citationStyle: Citat
     return null
   }, [docId])
 
-  return { pdfBytes, error, isCompiling, recompile, locate }
+  /** Where every part of the source is in the PDF on screen. */
+  const fetchPlacements = useCallback(async (): Promise<PlacementMap | null> => {
+    const source = shown.current
+    if (!source) return null
+    const { placements } = await api<{ placements: Placement[] }>(`/docs/${docId}/placements`, { body: source })
+    return { compiled: source.content, placements }
+  }, [docId])
+  const isShown = useCallback((text: string) => shown.current?.content === text, [])
+
+  return { pdfBytes, error, isCompiling, recompile, locate, fetchPlacements, isShown }
 }
