@@ -8,6 +8,8 @@ import { ShareDialog } from '../components/ShareDialog'
 import { VersionHistory } from '../components/VersionHistory'
 import { CitePicker } from '../components/CitePicker'
 import { isLinkOrDoi } from '../lib/refs'
+import { carryOffset } from '../lib/placements'
+import { usePreviewFollow, usePreviewFollowSetting } from '../hooks/usePreviewFollow'
 import { AssetNameDialog } from '../components/AssetNameDialog'
 import { imageMarkup, isImageName, splitExtension } from '../lib/assetDrag'
 import * as monaco from 'monaco-editor'
@@ -115,7 +117,9 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen()
   const [dialog, setDialog] = useState<'share' | 'history' | 'trash' | 'cite' | 'template' | null>(null)
   // Wait for the first sync before compiling, so an empty placeholder is never rendered.
-  const { pdfBytes, error, isCompiling, recompile, locate } = useCompiler(content, doc.id, collab.citationStyle, collab.useLibrary, collab.synced)
+  const { pdfBytes, error, isCompiling, recompile, locate, fetchPlacements, isShown } = useCompiler(content, doc.id, collab.citationStyle, collab.useLibrary, collab.synced)
+  const [followCursor, setFollowCursor] = usePreviewFollowSetting()
+  const { target, onUserScroll } = usePreviewFollow({ editor, pdf: pdfBytes, fetchPlacements, isShown, enabled: canEdit && followCursor && viewMode !== 'editor' })
   const assetStore = useAssets(doc.id)
   const [pasted, setPasted] = useState<{ file: File; url: string; extension: string; where: MonacoEditor.IEditorDecorationsCollection } | null>(null)
 
@@ -281,7 +285,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
     const ed = editorRef.current
     const model = ed?.getModel()
     if (!ed || !model) return null
-    const position = model.getPositionAt(toCurrentOffset(found.compiled, model.getValue(), found.target.offset))
+    const position = model.getPositionAt(carryOffset(found.compiled, model.getValue(), found.target.offset))
     ed.setSelection(monaco.Selection.fromPositions(position))
     ed.revealPositionInCenterIfOutsideViewport(position, monaco.editor.ScrollType.Smooth)
     ed.focus()
@@ -378,6 +382,8 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
         onToggleTrackChanges={collab.setTrackChanges}
         spellCheckEnabled={collab.spellCheckEnabled}
         onToggleSpellCheck={collab.setSpellCheckEnabled}
+        followCursor={followCursor}
+        onToggleFollowCursor={setFollowCursor}
         autoFormat={autoFormat}
         onToggleAutoFormat={setAutoFormat}
         onFormat={formatDocument}
@@ -423,7 +429,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
 
         {viewMode !== 'editor' && (
           <div className="panel">
-            <Preview pdfBytes={pdfBytes} error={error} isCompiling={isCompiling} onLocate={onLocate} />
+            <Preview pdfBytes={pdfBytes} error={error} isCompiling={isCompiling} onLocate={onLocate} target={target} onUserScroll={onUserScroll} />
           </div>
         )}
 
@@ -475,21 +481,4 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
       )}
     </div>
   )
-}
-
-/**
- * Carry an offset in `compiled` (the text the preview was made from) over to `current`
- * (what is in the editor now), which differs if anyone typed since the last compile.
- * Offsets before or after the changed stretch move with it; inside it they go to its start.
- */
-function toCurrentOffset(compiled: string, current: string, offset: number): number {
-  if (compiled === current) return offset
-  let prefix = 0
-  const max = Math.min(compiled.length, current.length)
-  while (prefix < max && compiled.charCodeAt(prefix) === current.charCodeAt(prefix)) prefix++
-  let suffix = 0
-  while (suffix < max - prefix && compiled.charCodeAt(compiled.length - 1 - suffix) === current.charCodeAt(current.length - 1 - suffix)) suffix++
-  if (offset <= prefix) return offset
-  if (offset >= compiled.length - suffix) return offset + current.length - compiled.length
-  return prefix
 }

@@ -5,6 +5,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.mjs?url'
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 import type { JumpTarget } from '../hooks/useCompiler'
+import type { PreviewTarget } from '../lib/placements'
 
 interface Props {
   pdfBytes: Uint8Array | null
@@ -12,6 +13,10 @@ interface Props {
   isCompiling: boolean
   /** What is under a point of a page (1-based, in pt from the top left). Source positions are the caller's to act on. */
   onLocate?: (page: number, x: number, y: number) => Promise<JumpTarget | null>
+  /** Bring this place into view, if it is not already. */
+  target?: PreviewTarget | null
+  /** The preview was scrolled or zoomed by hand. */
+  onUserScroll?: () => void
 }
 
 interface Loaded { doc: PDFDocumentProxy; version: number; sizes: { w: number; h: number }[] }
@@ -31,7 +36,7 @@ interface GestureEvent extends UIEvent { scale: number; clientX: number; clientY
  * Page containers persist between compiles and each canvas is swapped in place once
  * its replacement is ready, so typing never causes flicker or a scroll jump.
  */
-export const Preview = memo(function Preview({ pdfBytes, error, isCompiling, onLocate }: Props) {
+export const Preview = memo(function Preview({ pdfBytes, error, isCompiling, onLocate, target, onUserScroll }: Props) {
   const scrollRef  = useRef<HTMLDivElement>(null)
   const pageRefs   = useRef<(HTMLDivElement | null)[]>([])
   const visible    = useRef(new Set<number>())
@@ -192,6 +197,38 @@ export const Preview = memo(function Preview({ pdfBytes, error, isCompiling, onL
       }
     }
   }, [onLocate])
+
+  // Follow the cursor. Moving only when the place is out of view keeps the page still while a line is being written.
+  const reached = useRef<PreviewTarget | null>(null)
+  useEffect(() => {
+    const root = scrollRef.current
+    const host = target && pageRefs.current[target.page - 1]
+    // A page that is not there yet comes with the next document, which runs this again.
+    if (!root || !host || !loaded || target.page > loaded.sizes.length || scale <= 0 || reached.current === target) return
+    reached.current = target
+    const view = root.clientHeight
+    const y = host.getBoundingClientRect().top - root.getBoundingClientRect().top + target.y * scale
+    const margin = Math.min(48, view / 6)
+    if (y >= margin && y <= view - margin) return
+    const by = y - view * 0.4
+    // Far away, gliding would only show pages that have not been drawn yet.
+    root.scrollBy({ top: by, behavior: Math.abs(by) < view * 1.5 && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' })
+  }, [target, loaded, scale])
+
+  useEffect(() => {
+    const root = scrollRef.current
+    if (!root || !onUserScroll) return
+    // The scroll event itself does not say who scrolled. A press on the panel but not on a page is on its scrollbar.
+    const press = (e: PointerEvent) => { if (e.target === root) onUserScroll() }
+    root.addEventListener('wheel', onUserScroll, { passive: true })
+    root.addEventListener('touchmove', onUserScroll, { passive: true })
+    root.addEventListener('pointerdown', press)
+    return () => {
+      root.removeEventListener('wheel', onUserScroll)
+      root.removeEventListener('touchmove', onUserScroll)
+      root.removeEventListener('pointerdown', press)
+    }
+  }, [onUserScroll])
 
   // Ctrl/⌘ + wheel zooms the preview, like any document viewer.
   useEffect(() => {

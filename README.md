@@ -45,7 +45,7 @@ Everything can be changed afterwards under **Admin centre** in the account menu.
 - **Admin centre**: manage users, create invite links, choose who can sign up, and review an activity log
 
 **Writing**
-- **Live preview**: compiles on the server as you type; click anywhere in the preview to jump to that place in the source
+- **Live preview**: compiles on the server as you type; click anywhere in the preview to jump to that place in the source, and the preview follows the part you are editing (**Tools → Preview follows cursor**)
 - **Files**: upload images and `.bib` files, paste images straight into the editor, and rename files with references in the source updated for you
 - **Reference library**: a personal library you can cite from any document
 - **Citations**: any of Typst's built-in bibliography styles (Harvard by default), chosen per document

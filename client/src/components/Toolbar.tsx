@@ -35,6 +35,8 @@ interface Props {
   onToggleTrackChanges: (on: boolean) => void
   spellCheckEnabled: boolean
   onToggleSpellCheck: (on: boolean) => void
+  followCursor: boolean
+  onToggleFollowCursor: (on: boolean) => void
   autoFormat: boolean
   onToggleAutoFormat: (on: boolean) => void
   onFormat: () => void
@@ -106,6 +108,7 @@ export function Toolbar(p: Props) {
             <div className="menu-sep" />
             <MenuItem icon="edit" checked={p.trackChanges} onClick={() => p.onToggleTrackChanges(!p.trackChanges)}>Track changes (suggest edits)</MenuItem>
             <MenuItem icon="book" checked={p.spellCheckEnabled} onClick={() => p.onToggleSpellCheck(!p.spellCheckEnabled)}>Spell check</MenuItem>
+            <MenuItem icon="eye" checked={p.followCursor} onClick={() => p.onToggleFollowCursor(!p.followCursor)}>Preview follows cursor</MenuItem>
             <div className="menu-sep" />
             <MenuItem icon="format" shortcut="Shift+Alt+F" onClick={p.onFormat}>Format document</MenuItem>
             <MenuItem icon="format" checked={p.autoFormat} onClick={() => p.onToggleAutoFormat(!p.autoFormat)}>Format as you type</MenuItem>

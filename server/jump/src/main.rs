@@ -9,6 +9,10 @@
 //! - `{"page": n, "x": …, "y": …}`: an internal link to a point in the document
 //! - `{}`: nothing there that maps back to the source
 //!
+//! `folio-jump map <root>` answers the opposite question for the whole document at
+//! once: `{"map": [[offset, page, y], …]}` in source order, one entry for each line
+//! on the pages, saying which place in the source it starts with. `y` is its baseline.
+//!
 //! It never downloads anything: the CLI has already fetched every package the
 //! document needs by the time someone can click on its preview.
 
@@ -23,8 +27,8 @@ use serde_json::json;
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::introspection::PagedPosition;
-use typst::layout::{Abs, Point};
-use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
+use typst::syntax::{FileId, RootedPath, Source, Span, SyntaxKind, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
@@ -105,18 +109,151 @@ impl IdeWorld for JumpWorld {
     }
 }
 
+/// Something on one line of a page, and the stretch of the main file (in bytes) it comes from.
+struct Placed {
+    offset: usize,
+    /// Where its last character starts.
+    last: usize,
+    page: usize,
+    y: f64,
+}
+
+/// Collects where the main file's text and images ended up, in layout order.
+struct Placer<'a> {
+    main: &'a Source,
+    page: usize,
+    found: Vec<Placed>,
+}
+
+impl Placer<'_> {
+    fn frame(&mut self, frame: &Frame, transform: Transform) {
+        for (pos, item) in frame.items() {
+            let at = transform.pre_concat(Transform::translate(pos.x, pos.y));
+            match item {
+                FrameItem::Group(group) => self.frame(&group.frame, at.pre_concat(group.transform)),
+                FrameItem::Text(text) => {
+                    for run in text.glyphs.chunk_by(|a, b| a.span.0 == b.span.0) {
+                        let within = || run.iter().map(|glyph| usize::from(glyph.span.1));
+                        self.place(run[0].span.0, within().min().unwrap_or(0), within().max().unwrap_or(0), at);
+                    }
+                }
+                FrameItem::Shape(_, span) | FrameItem::Image(_, _, span) => self.place(*span, 0, 0, at),
+                FrameItem::Link(..) | FrameItem::Tag(..) => {}
+            }
+        }
+    }
+
+    fn place(&mut self, span: Span, from: usize, to: usize, at: Transform) {
+        if span.id() != Some(*MAIN) {
+            return;
+        }
+        let Some(node) = self.main.find(span) else { return };
+        let (offset, last) = match node.kind() {
+            SyntaxKind::Text | SyntaxKind::MathText => {
+                let within = |n: usize| (node.offset() + n).min(node.range().end);
+                (within(from), within(to))
+            }
+            _ => (node.offset(), node.offset()),
+        };
+        let y = Point::zero().transform(at).y.to_pt();
+        // More output of the same piece of code: where it starts is enough.
+        if self.found.last().is_some_and(|before| before.offset == offset && before.last == last) {
+            return;
+        }
+        self.found.push(Placed { offset, last, page: self.page, y });
+    }
+}
+
+/// Text can appear more than once: a heading is also in the table of contents, and perhaps
+/// at the top of every page. The place meant is the one next to what follows it in the source.
+fn settle(found: &[Placed]) -> Vec<(usize, &Placed)> {
+    // Every place showing the text at each offset. Lines break differently in different places,
+    // so what counts is that a line includes the offset, not that it starts there.
+    let mut order: Vec<usize> = (0..found.len()).collect();
+    order.sort_by_key(|&i| found[i].offset);
+    let mut places: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for same in order.chunk_by(|&a, &b| found[a].offset == found[b].offset) {
+        let offset = found[same[0]].offset;
+        open.retain(|&i| found[i].last >= offset);
+        open.extend(same);
+        places.push((offset, open.clone()));
+    }
+
+    let mut next = found.len();
+    let mut settled = Vec::with_capacity(places.len());
+    for (offset, candidates) in places.iter().rev() {
+        let index = *candidates.iter().min_by_key(|i| i.abs_diff(next)).unwrap();
+        // Only text that is in one place says for certain where its surroundings are.
+        if candidates.len() == 1 {
+            next = index;
+        }
+        settled.push((*offset, &found[index]));
+    }
+    settled.reverse();
+    // One entry per line will do. (Only now: which of several places is meant had to be decided first.)
+    settled.dedup_by(|(_, b), (_, a)| a.page == b.page && (a.y - b.y).abs() < 0.5);
+    settled
+}
+
+fn map(document: &PagedDocument, main: &Source) -> serde_json::Value {
+    let mut placer = Placer { main, page: 0, found: vec![] };
+    for page in document.pages() {
+        placer.page += 1;
+        placer.frame(&page.frame, Transform::identity());
+    }
+    let map: Vec<_> = settle(&placer.found)
+        .into_iter()
+        .filter_map(|(offset, p)| Some(json!([main.lines().byte_to_utf16(offset)?, p.page, p.y.round()])))
+        .collect();
+    json!({ "map": map })
+}
+
 fn run() -> Result<serde_json::Value, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [root, page, x, y] = args.as_slice() else {
-        return Err("usage: folio-jump <root> <page> <x> <y> < source.typ".into());
-    };
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["map", root] => {
+            let (world, document) = compile(root)?;
+            let main = world.source(*MAIN).map_err(|e: FileError| e.to_string())?;
+            Ok(map(&document, &main))
+        }
+        [root, page, x, y] => click(root, page, x, y),
+        _ => Err("usage: folio-jump <root> <page> <x> <y> < source.typ\n       folio-jump map <root> < source.typ".into()),
+    }
+}
+
+fn click(root: &str, page: &str, x: &str, y: &str) -> Result<serde_json::Value, String> {
     let page: NonZeroUsize = page.parse().map_err(|_| "invalid page")?;
     let x: f64 = x.parse().map_err(|_| "invalid x")?;
     let y: f64 = y.parse().map_err(|_| "invalid y")?;
     if !x.is_finite() || !y.is_finite() {
         return Err("invalid coordinates".into());
     }
+    let (world, document) = compile(root)?;
 
+    let position = PagedPosition { page, point: Point::new(Abs::pt(x), Abs::pt(y)) };
+    Ok(match jump_from_click(&world, &document, &position) {
+        Some(Jump::File(id, offset)) if id == *MAIN => {
+            let main = world.source(id).map_err(|e: FileError| e.to_string())?;
+            match main.lines().byte_to_utf16(offset) {
+                Some(utf16) => json!({ "offset": utf16 }),
+                None => json!({}),
+            }
+        }
+        Some(Jump::Url(url)) => json!({ "url": url.into_inner().as_str() }),
+        Some(Jump::Position(pos)) => json!({
+            "page": pos.page.get(),
+            "x": pos.point.x.to_pt(),
+            "y": pos.point.y.to_pt(),
+        }),
+        // A position inside a package or an imported file is not in the editor.
+        Some(Jump::File(..)) | None => json!({}),
+    })
+}
+
+/// Lay out the source on stdin.
+fn compile(root: &str) -> Result<(JumpWorld, PagedDocument), String> {
     let mut source = Vec::new();
     io::stdin().read_to_end(&mut source).map_err(|e| e.to_string())?;
     let root = PathBuf::from(root).canonicalize().map_err(|e| format!("root: {e}"))?;
@@ -142,25 +279,7 @@ fn run() -> Result<serde_json::Value, String> {
     let document = typst::compile::<PagedDocument>(&world)
         .output
         .map_err(|_| "the document has errors".to_string())?;
-
-    let position = PagedPosition { page, point: Point::new(Abs::pt(x), Abs::pt(y)) };
-    Ok(match jump_from_click(&world, &document, &position) {
-        Some(Jump::File(id, offset)) if id == *MAIN => {
-            let main = world.source(id).map_err(|e: FileError| e.to_string())?;
-            match main.lines().byte_to_utf16(offset) {
-                Some(utf16) => json!({ "offset": utf16 }),
-                None => json!({}),
-            }
-        }
-        Some(Jump::Url(url)) => json!({ "url": url.into_inner().as_str() }),
-        Some(Jump::Position(pos)) => json!({
-            "page": pos.page.get(),
-            "x": pos.point.x.to_pt(),
-            "y": pos.point.y.to_pt(),
-        }),
-        // A position inside a package or an imported file is not in the editor.
-        Some(Jump::File(..)) | None => json!({}),
-    })
+    Ok((world, document))
 }
 
 fn main() -> ExitCode {
