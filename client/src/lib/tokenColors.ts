@@ -4,8 +4,9 @@ export interface TokenDef {
   id: string
   label: string
   description: string
-  token: string       // monarch token name (postfix .typst added automatically)
+  token: string       // type from typstTokenizer.ts (postfix .typst added automatically)
   defaultColor: string
+  darkColor: string
   fontStyle: string   // fixed — not user-configurable to keep things simple
 }
 
@@ -16,6 +17,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '= Title, == Section…',
     token: 'heading',
     defaultColor: '#1d4ed8',
+    darkColor: '#8fb4ff',
     fontStyle: 'bold'
   },
   {
@@ -24,6 +26,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '#set, #let, #show, #if…',
     token: 'keyword',
     defaultColor: '#7c3aed',
+    darkColor: '#c3a6ff',
     fontStyle: 'bold'
   },
   {
@@ -32,6 +35,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '#name, #rect, #align…',
     token: 'function',
     defaultColor: '#0369a1',
+    darkColor: '#7cc7f7',
     fontStyle: ''
   },
   {
@@ -40,6 +44,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '*bold*',
     token: 'bold',
     defaultColor: '#111827',
+    darkColor: '#f4f6fb',
     fontStyle: 'bold'
   },
   {
@@ -48,6 +53,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '_italic_',
     token: 'italic',
     defaultColor: '#374151',
+    darkColor: '#d5dae6',
     fontStyle: 'italic'
   },
   {
@@ -56,6 +62,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '"text"',
     token: 'string',
     defaultColor: '#059669',
+    darkColor: '#86d9a8',
     fontStyle: ''
   },
   {
@@ -64,6 +71,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '12pt, 50%, 1.5em…',
     token: 'number',
     defaultColor: '#b45309',
+    darkColor: '#e8b27d',
     fontStyle: ''
   },
   {
@@ -72,6 +80,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '// line  /* block */',
     token: 'comment',
     defaultColor: '#9ca3af',
+    darkColor: '#7f899c',
     fontStyle: 'italic'
   },
   {
@@ -80,6 +89,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '$x^2 + y^2$',
     token: 'math',
     defaultColor: '#c2410c',
+    darkColor: '#f0a987',
     fontStyle: ''
   },
   {
@@ -88,6 +98,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '`inline`  ```block```',
     token: 'raw',
     defaultColor: '#0f766e',
+    darkColor: '#7fd1c7',
     fontStyle: ''
   },
   {
@@ -96,6 +107,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '<fig:one>',
     token: 'label',
     defaultColor: '#7e22ce',
+    darkColor: '#cfa8f5',
     fontStyle: ''
   },
   {
@@ -104,6 +116,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '@fig:one',
     token: 'reference',
     defaultColor: '#be185d',
+    darkColor: '#f49ac1',
     fontStyle: ''
   },
   {
@@ -112,6 +125,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '-, +, 1.',
     token: 'list',
     defaultColor: '#2563eb',
+    darkColor: '#8fb4ff',
     fontStyle: 'bold'
   },
   {
@@ -120,6 +134,7 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '\\* \\_ \\#…',
     token: 'escape',
     defaultColor: '#6b7280',
+    darkColor: '#a3acbd',
     fontStyle: ''
   },
   {
@@ -128,6 +143,79 @@ export const TOKEN_DEFS: TokenDef[] = [
     description: '---',
     token: 'rule',
     defaultColor: '#d1d5db',
+    darkColor: '#5b6578',
+    fontStyle: ''
+  },
+  {
+    id: 'bolditalic',
+    label: 'Bold italic text',
+    description: '*_both_*',
+    token: 'bolditalic',
+    defaultColor: '#111827',
+    darkColor: '#f4f6fb',
+    fontStyle: 'bold italic'
+  },
+  {
+    id: 'parameter',
+    label: 'Argument name',
+    description: 'columns:, fill:…',
+    token: 'parameter',
+    defaultColor: '#0f766e',
+    darkColor: '#8ad1c8',
+    fontStyle: ''
+  },
+  {
+    id: 'constant',
+    label: 'Constant',
+    description: 'auto, none, left, red…',
+    token: 'constant',
+    defaultColor: '#b45309',
+    darkColor: '#e8b27d',
+    fontStyle: ''
+  },
+  {
+    id: 'variable',
+    label: 'Variable',
+    description: 'row, it, my-value…',
+    token: 'variable',
+    defaultColor: '#1f2937',
+    darkColor: '#dfe4ee',
+    fontStyle: ''
+  },
+  {
+    id: 'property',
+    label: 'Property',
+    description: 'it.body',
+    token: 'property',
+    defaultColor: '#1f2937',
+    darkColor: '#dfe4ee',
+    fontStyle: ''
+  },
+  {
+    id: 'operator',
+    label: 'Operator',
+    description: '+, ==, =>…',
+    token: 'operator',
+    defaultColor: '#64748b',
+    darkColor: '#9aa6ba',
+    fontStyle: ''
+  },
+  {
+    id: 'delimiter',
+    label: 'Bracket / comma',
+    description: '( ) [ ] { } ,',
+    token: 'delimiter',
+    defaultColor: '#64748b',
+    darkColor: '#9aa6ba',
+    fontStyle: ''
+  },
+  {
+    id: 'link',
+    label: 'Link',
+    description: 'https://…',
+    token: 'link',
+    defaultColor: '#0369a1',
+    darkColor: '#7cc7f7',
     fontStyle: ''
   }
 ]
@@ -174,22 +262,15 @@ const DARK_EDITOR_UI_COLORS = {
   'focusBorder': '#00000000',
 }
 
-/** Blend a colour toward white so syntax colours chosen for a light background stay readable on a dark one. */
-function lighten(hex: string, amount: number): string {
-  const n = parseInt(hex.replace('#', ''), 16)
-  const mix = (c: number) => Math.round(c + (255 - c) * amount).toString(16).padStart(2, '0')
-  return `#${mix((n >> 16) & 255)}${mix((n >> 8) & 255)}${mix(n & 255)}`
-}
-
 export function buildMonacoTheme(
   colors: TokenColors,
   dark = false
 ): Monaco.editor.IStandaloneThemeData {
   const rules: Monaco.editor.ITokenThemeRule[] = TOKEN_DEFS.map(def => {
-    const color = colors[def.id] ?? def.defaultColor
+    const color = colors[def.id] ?? (dark ? def.darkColor : def.defaultColor)
     return {
       token: `${def.token}.typst`,
-      foreground: (dark ? lighten(color, 0.5) : color).replace('#', ''),
+      foreground: color.replace('#', ''),
       fontStyle: def.fontStyle
     }
   })
