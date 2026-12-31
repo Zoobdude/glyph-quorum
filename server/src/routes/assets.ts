@@ -18,6 +18,8 @@ const ASSET_TYPES: Record<string, string> = {
 // Strict allow-list: no path separators, quotes or control characters can ever reach the filesystem or Typst source.
 const ASSET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,99}$/
 const MAX_ASSET_BYTES = 20 * 1024 * 1024
+/** Read in full by the server for every compile, unlike the other types. Thousands of references fit. */
+const MAX_BIB_BYTES = 5 * 1024 * 1024
 const MAX_ASSETS = 200
 const MAX_DOC_BYTES = 250 * 1024 * 1024
 
@@ -66,6 +68,7 @@ router.put('/docs/:id/assets/:name',
     const name = assetName(req)
     const body = req.body as unknown
     if (!Buffer.isBuffer(body) || body.length === 0) throw new HttpError(400, 'Empty upload')
+    if (extname(name).toLowerCase() === '.bib' && body.length > MAX_BIB_BYTES) throw new HttpError(413, 'A .bib file can be at most 5 MB')
 
     const existing = listAssets(doc.id)
     // ?create: a new file only (e.g. a pasted image), never a silent replacement.

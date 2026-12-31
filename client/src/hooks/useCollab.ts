@@ -44,6 +44,27 @@ export interface Change {
   endOffset?: number
 }
 
+/**
+ * Everything in a shared document was written by someone else's browser, which could send anything.
+ * Colours and ids end up in style sheets and texts on screen, so whatever does not look right is
+ * replaced, and an entry that cannot be shown at all is left out.
+ */
+const COLOR_RE = /^#[0-9a-f]{6}$/i
+const safeColor = (v: unknown): string => (typeof v === 'string' && COLOR_RE.test(v) ? v : '#64748b')
+const hasSafeId = (v: { id?: unknown } | null | undefined): boolean => typeof v?.id === 'string' && /^[\w-]{1,64}$/.test(v.id)
+const isText = (v: unknown): boolean => v === undefined || typeof v === 'string'
+
+function safeComments(list: Comment[]): Comment[] {
+  return list.filter(c => hasSafeId(c) && isText(c.text) && isText(c.author) && Number.isFinite(c.createdAt)
+    && [c.range?.startLineNumber, c.range?.startColumn, c.range?.endLineNumber, c.range?.endColumn].every(Number.isInteger))
+    .map(c => (c.authorColor === safeColor(c.authorColor) ? c : { ...c, authorColor: safeColor(c.authorColor) }))
+}
+
+function safeChanges(list: Change[]): Change[] {
+  return list.filter(c => hasSafeId(c) && Number.isFinite(c.timestamp) && [c.author, c.summary, c.note, c.text].every(isText))
+    .map(c => (c.authorColor === safeColor(c.authorColor) ? c : { ...c, authorColor: safeColor(c.authorColor) }))
+}
+
 const TRACK_CHANGES_KEY = 'folio-track-changes'
 const SPELL_CHECK_KEY = 'folio-spell-check'
 const MERGE_WINDOW_MS = 2000
@@ -54,8 +75,8 @@ function relPos(yText: Y.Text, index: number) {
 
 function resolveOffset(doc: Y.Doc, json: ReturnType<typeof Y.relativePositionToJSON> | undefined): number | undefined {
   if (!json) return undefined
-  const abs = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(json), doc)
-  return abs?.index
+  try { return Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(json), doc)?.index }
+  catch { return undefined } // not a position at all
 }
 
 // Always connect back to whatever host served the page (the Vite dev server proxies
@@ -130,7 +151,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
       const list: UserPresence[] = []
       awareness.getStates().forEach((state, clientId) => {
         if (clientId !== doc.clientID && state.user) {
-          list.push({ clientId, name: state.user.name, color: state.user.color })
+          list.push({ clientId, name: String(state.user.name ?? '').slice(0, 60), color: safeColor(state.user.color) })
         }
       })
       // Fires for every cursor move, including our own; only a change in who is here matters.
@@ -141,7 +162,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
     // Comments shared array
     const yComments = doc.getArray<Comment>('comments')
     yCommentsRef.current = yComments
-    const syncComments = () => setComments(yComments.toArray())
+    const syncComments = () => setComments(safeComments(yComments.toArray()))
     yComments.observe(syncComments)
 
     // Custom spellcheck dictionary, shared so one collaborator's "add to
@@ -158,7 +179,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
     const yChanges = doc.getArray<Change>('changes')
     yChangesRef.current = yChanges
     const syncChanges = () => {
-      const list = yChanges.toArray().slice(-100).reverse().map(c => {
+      const list = safeChanges(yChanges.toArray().slice(-100)).reverse().map(c => {
         if (c.status !== 'pending') return c
         return {
           ...c,

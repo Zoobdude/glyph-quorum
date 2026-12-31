@@ -7,7 +7,7 @@ import { existsSync } from 'fs'
 import { hocuspocus } from './hocuspocus.js'
 import { api } from './routes/index.js'
 import { mcpRouter } from './mcp/index.js'
-import { userFromRequest, trackSocket, type User } from './auth.js'
+import { sessionFromRequest, trackSocket, type User } from './auth.js'
 import { securityHeaders, requireSameOrigin, isSameOrigin, HttpError, allow } from './security.js'
 import { db, initDatabase, describeDatabase } from './db.js'
 import { loadSettings } from './settings.js'
@@ -70,13 +70,14 @@ async function upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): 
   if (!request.url?.startsWith('/ws')) { reject('404 Not Found'); return }
   // Browsers do not apply the same-origin policy to WebSockets, so check Origin ourselves.
   if (!isSameOrigin(request)) { reject('403 Forbidden'); return }
-  const user = await userFromRequest(request)
-  if (!user) { reject('401 Unauthorized'); return }
+  const session = await sessionFromRequest(request)
+  if (!session) { reject('401 Unauthorized'); return }
+  const { user } = session
   if (!allow(`ws:${user.id}`, 120, 60_000)) { reject('429 Too Many Requests'); return }
 
   wss.handleUpgrade(request, socket as any, head, ws => {
     // Per-document permissions are checked in hocuspocus.onConnect using this context.
-    trackSocket(user.id, ws) // lets an admin cut this connection if the account is disabled
+    trackSocket(user.id, session.hash, ws) // cut off when the session ends or the account is disabled
     serveCollab(ws, request, user)
   })
 }

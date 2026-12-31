@@ -1,5 +1,5 @@
-import { spawn, execSync } from 'child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'fs'
+import { spawn, execSync, type ChildProcess } from 'child_process'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFile } from 'fs'
 import { join } from 'path'
 import { createHash } from 'crypto'
 import { cpus } from 'os'
@@ -70,14 +70,41 @@ function bibKeys(docId: string, bibFiles: string[]): Set<string> {
   for (const f of bibFiles) {
     try {
       const text = readFileSync(join(dir, f), 'utf8')
-      for (const m of text.matchAll(/^\s*@\w+\s*[{(]\s*([^\s,]+)\s*,/gm)) keys.add(m[1])
+      for (const m of text.matchAll(/^[ \t]*@\w+\s*[{(]\s*([^\s,]+)\s*,/gm)) keys.add(m[1])
     } catch {}
   }
   return keys
 }
 
-// String literals, inline raw text and line comments are never rewritten.
-const PROTECTED = /("(?:\\.|[^"\\])*"|`[^`]*`|(?<!:)\/\/.*$)/
+/**
+ * The parts of a line that may be rewritten: everything but string literals, inline raw text and
+ * line comments. Read in one pass, because the text comes from users: a regular expression for
+ * this rescans the line from every unclosed quote, which on a long line takes minutes.
+ */
+export function rewritable(line: string): { text: string; at: number }[] {
+  const parts: { text: string; at: number }[] = []
+  let from = 0
+  const skip = (start: number, end: number) => { parts.push({ text: line.slice(from, start), at: from }); from = end }
+  // Once one is found unclosed, so is every later one on the line.
+  let quotes = true, backticks = true
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (c === '"' && quotes) {
+      let end = i + 1
+      while (end < line.length && line[end] !== '"') end += line[end] === '\\' ? 2 : 1
+      if (end < line.length) { skip(i, end + 1); i = end } else quotes = false
+    } else if (c === '`' && backticks) {
+      const end = line.indexOf('`', i + 1)
+      if (end > 0) { skip(i, end + 1); i = end } else backticks = false
+    } else if (c === '/' && line[i + 1] === '/' && line[i - 1] !== ':') {
+      skip(i, line.length)
+      break
+    }
+  }
+  parts.push({ text: line.slice(from), at: from })
+  return parts
+}
+
 const CITATION = /\[(@[\w:-]+(?:\s*;\s*@[\w:-]+)*)\]|(?<![\w@])@([\w:-]+)/g
 const BARE_CITATION = /(?<![\w@])@([\w:-]+)/g
 const BIBLIOGRAPHY_LINE = /^[ \t]*(?:\/\/[ \t]*#bibliography[ \t]*|#bibliography\([^)]*\)[ \t]*)$/
@@ -103,18 +130,28 @@ function applyEdits(content: string, edits: Edit[]): BuiltSource {
     at = e.end
   }
   source += content.slice(at)
-  const toContent = (offset: number): number => {
-    let delta = 0
-    for (let i = 0; i < spans.length; i++) {
-      const span = spans[i]
-      if (offset < span.from) break
-      // Anywhere inside generated text maps to the start of what it replaced.
-      if (offset < span.to) return span.start
-      delta = span.to - edits[i].end
+  /** The last edit that landed at or before `offset`, or -1. */
+  const spanAt = (offset: number): number => {
+    let low = 0
+    let high = spans.length
+    while (low < high) {
+      const mid = (low + high) >> 1
+      if (spans[mid].from <= offset) low = mid + 1
+      else high = mid
     }
+    return low - 1
+  }
+  const toContent = (offset: number): number => {
+    const i = spanAt(offset)
+    // Anywhere inside generated text maps to the start of what it replaced.
+    if (i >= 0 && offset < spans[i].to) return spans[i].start
+    const delta = i >= 0 ? spans[i].to - edits[i].end : 0
     return Math.max(0, Math.min(content.length, offset - delta))
   }
-  const isAdded = (offset: number) => spans.some((s, i) => edits[i].start === edits[i].end && offset >= s.from && offset < s.to)
+  const isAdded = (offset: number): boolean => {
+    const i = spanAt(offset)
+    return i >= 0 && offset < spans[i].to && edits[i].start === edits[i].end
+  }
   return { source, toContent, isAdded }
 }
 
@@ -154,11 +191,7 @@ function citationEdits(body: string, keys: Set<string>): Edit[] {
     } else if (/^\s*```/.test(line)) {
       inFence = !inFence
     } else if (!inFence) {
-      let at = lineStart
-      line.split(PROTECTED).forEach((part, i) => {
-        if (i % 2 === 0) rewrite(part, at)
-        at += part.length
-      })
+      for (const part of rewritable(line)) rewrite(part.text, lineStart + part.at)
     }
     lineStart += line.length + 1
   }
@@ -166,9 +199,14 @@ function citationEdits(body: string, keys: Set<string>): Edit[] {
 }
 
 /** Every citation key the source might be referring to: `@key`, `[@key]` and `<key>` (as in `#cite(<key>)`). */
-function citedKeys(content: string): Set<string> {
+export function citedKeys(content: string): Set<string> {
   const keys = new Set<string>()
-  for (const m of content.matchAll(/(?<![\w@])@([\w:-]+)|<([\w:-]+)>/g)) keys.add((m[1] ?? m[2]).replace(/[:-]+$/, ''))
+  for (const m of content.matchAll(/(?<![\w@])@([\w:-]+)|<([\w:-]+)>/g)) {
+    const key = m[1] ?? m[2]
+    let end = key.length
+    while (end > 0 && (key[end - 1] === ':' || key[end - 1] === '-')) end--
+    keys.add(key.slice(0, end))
+  }
   return keys
 }
 
@@ -176,7 +214,9 @@ function citedKeys(content: string): Set<string> {
 const typstString = (text: string): string =>
   `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '').replace(/\n/g, '\\n').replace(/\t/g, '\\t')}"`
 
-async function buildSource(content: string, docId: string, citationStyle: CitationStyle, useLibrary: boolean): Promise<BuiltSource> {
+type SourceRequest = Pick<CompileRequest, 'docId' | 'content' | 'citationStyle' | 'useLibrary' | 'withhold'>
+
+async function buildSource({ content, docId, citationStyle = DEFAULT_CITATION_STYLE, useLibrary = true, withhold }: SourceRequest): Promise<BuiltSource> {
   const bibFiles = listBibFilenames(docId)
   const keys = bibKeys(docId, bibFiles)
 
@@ -184,7 +224,7 @@ async function buildSource(content: string, docId: string, citationStyle: Citati
   // They are passed to Typst inline, so nothing is written into the document's files.
   let libraryBib = ''
   if (useLibrary) {
-    const wanted = [...citedKeys(content)].filter(k => !keys.has(k))
+    const wanted = [...citedKeys(content)].filter(k => !keys.has(k) && !withhold?.includes(k))
     const entries = wanted.length ? await resolveCitations(docId, wanted) : []
     for (const e of entries) keys.add(e.key)
     libraryBib = formatBibtex(entries)
@@ -224,31 +264,56 @@ export interface CompileRequest {
   format?: 'pdf' | 'png'
   /** Resolve citations against the collaborators' reference libraries (default on). */
   useLibrary?: boolean
+  /** Citation keys not to look up in the libraries, because whoever is asking may not. */
+  withhold?: string[]
+  /** The user it is for, so that nobody can take every slot. */
+  userId?: string
 }
 
 // ── Scheduling: bounded concurrency, in-flight de-duplication, last-result cache ──
 
 const MAX_CONCURRENT = Math.max(1, Math.min(4, cpus().length - 1))
-const MAX_QUEUE = 64
+const MAX_QUEUE = 128
+const MAX_QUEUE_PER_USER = 64
+/** Always leave a slot for someone else, when there is more than one. */
+const MAX_RUNNING_PER_USER = Math.max(1, MAX_CONCURRENT - 1)
 const TIMEOUT_MS = 30_000
 const MAX_OUTPUT = 64 * 1024 * 1024
 
 export const BUSY = 'The server is busy compiling other documents — try again shortly.'
 
 let running = 0
-const waiting: (() => void)[] = []
+const runningFor = new Map<string, number>()
+const waiting: { userId: string; start: () => void }[] = []
 
-async function withSlot<T>(fn: () => Promise<T>): Promise<T> {
-  if (running >= MAX_CONCURRENT) {
-    if (waiting.length >= MAX_QUEUE) throw new Error('busy')
-    await new Promise<void>(resolve => waiting.push(resolve))
+/** Start whatever may run now, people with the least running first. */
+function startNext(): void {
+  while (running < MAX_CONCURRENT) {
+    let best = -1
+    let least = MAX_RUNNING_PER_USER
+    waiting.forEach(({ userId }, i) => {
+      const n = runningFor.get(userId) ?? 0
+      if (n < least) { best = i; least = n }
+    })
+    if (best < 0) return
+    const [{ userId, start }] = waiting.splice(best, 1)
+    running++
+    runningFor.set(userId, least + 1)
+    start()
   }
-  running++
+}
+
+async function withSlot<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  if (waiting.length >= MAX_QUEUE || waiting.filter(w => w.userId === userId).length >= MAX_QUEUE_PER_USER) throw new Error('busy')
+  await new Promise<void>(start => { waiting.push({ userId, start }); startNext() })
   try {
     return await fn()
   } finally {
     running--
-    waiting.shift()?.()
+    const left = runningFor.get(userId)! - 1
+    if (left > 0) runningFor.set(userId, left)
+    else runningFor.delete(userId)
+    startNext()
   }
 }
 
@@ -260,14 +325,15 @@ const CACHE_DOCS = 48
 onLibraryChange(() => cache.clear())
 
 /** Identifies everything a result depends on. */
-const cacheKey = (docId: string, output: string, content: string, citationStyle: CitationStyle, useLibrary: boolean): string =>
-  createHash('sha1')
-    .update(`${docId}\0${output}\0${citationStyle}\0${assetVersions.get(docId) ?? 0}\0${useLibrary ? libraryVersion() : 'off'}\0`)
+const cacheKey = (output: string, { docId, content, citationStyle = DEFAULT_CITATION_STYLE, useLibrary = true, withhold = [] }: SourceRequest): string =>
+  createHash('sha256')
+    .update(`${docId}\0${output}\0${citationStyle}\0${assetVersions.get(docId) ?? 0}\0${useLibrary ? libraryVersion() : 'off'}\0${withhold.join(' ')}\0`)
     .update(content)
     .digest('base64')
 
-export function compileTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, format = 'pdf', useLibrary = true }: CompileRequest): Promise<CompileResult> {
-  const key = cacheKey(docId, format, content, citationStyle, useLibrary)
+export function compileTypst(request: CompileRequest): Promise<CompileResult> {
+  const { docId, format = 'pdf', userId = '' } = request
+  const key = cacheKey(format, request)
 
   if (format === 'pdf') {
     const hit = cache.get(docId)
@@ -276,11 +342,12 @@ export function compileTypst({ docId, content, citationStyle = DEFAULT_CITATION_
   const pending = inFlight.get(key)
   if (pending) return pending
 
-  const job = withSlot(async () => runTypst(docId, (await buildSource(content, docId, citationStyle, useLibrary)).source, format))
-    .catch((e): CompileResult => ({
-      ok: false,
-      error: (e as Error).message === 'busy' ? BUSY : String(e),
-    }))
+  const job = withSlot(userId, async () => runTypst(docId, (await buildSource(request)).source, format))
+    .catch((e): CompileResult => {
+      if ((e as Error).message === 'busy') return { ok: false, error: BUSY }
+      console.error('[folio] compile failed:', e) // the details may say more about the server than the user should see
+      return { ok: false, error: 'The document could not be compiled' }
+    })
     .then(result => {
       if (format === 'pdf' && result.ok && result.data.length < 16 * 1024 * 1024) {
         cache.delete(docId)
@@ -292,6 +359,14 @@ export function compileTypst({ docId, content, citationStyle = DEFAULT_CITATION_
     .finally(() => inFlight.delete(key))
   inFlight.set(key, job)
   return job
+}
+
+/**
+ * A document can ask for more memory than there is. Make sure that ends its own compile, not the
+ * server: when memory runs out, Linux stops the process with the highest score.
+ */
+function stopFirstWhenOutOfMemory(child: ChildProcess): void {
+  if (process.platform === 'linux' && child.pid) writeFile(`/proc/${child.pid}/oom_score_adj`, '1000', () => {})
 }
 
 function runTypst(docId: string, source: string, format: 'pdf' | 'png'): Promise<CompileResult> {
@@ -310,6 +385,7 @@ function runTypst(docId: string, source: string, format: 'pdf' | 'png'): Promise
       env: { PATH: process.env.PATH, HOME: process.env.HOME, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME, LANG: 'C.UTF-8' } as NodeJS.ProcessEnv,
     })
 
+    stopFirstWhenOutOfMemory(child)
     const out: Buffer[] = []
     let outSize = 0
     let stderr = ''
@@ -330,7 +406,8 @@ function runTypst(docId: string, source: string, format: 'pdf' | 'png'): Promise
 
     child.on('error', err => {
       clearTimeout(timer)
-      resolve({ ok: false, error: `Failed to run typst: ${err.message}` })
+      console.error('[folio] could not run typst:', err)
+      resolve({ ok: false, error: 'Typst could not be started on this server' })
     })
     child.on('close', code => {
       clearTimeout(timer)
@@ -383,10 +460,11 @@ const JUMP_BIN: string | null = (() => {
 
 export const jumpAvailable = (): boolean => JUMP_BIN !== null
 
-export async function jumpTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, useLibrary = true, page, x, y }: JumpRequest): Promise<JumpTarget> {
+export async function jumpTypst({ page, x, y, ...request }: JumpRequest): Promise<JumpTarget> {
   if (!JUMP_BIN) throw new Error('Click-to-source is not installed on this server')
-  const built = await buildSource(content, docId, citationStyle, useLibrary)
-  const target = await withSlot(() => runJump<JumpTarget>(docId, built.source, [getAssetsDir(docId), String(page), String(x), String(y)]))
+  const { docId, userId = '' } = request
+  const built = await buildSource(request)
+  const target = await withSlot(userId, () => runJump<JumpTarget>(docId, built.source, [getAssetsDir(docId), String(page), String(x), String(y)]))
   return 'offset' in target ? { offset: built.toContent(target.offset) } : target
 }
 
@@ -397,14 +475,15 @@ export type Placement = [offset: number, page: number, y: number]
 const placements = new Map<string, { key: string; result: Promise<Placement[]> }>()
 
 /** Where everything in the document ended up on its pages, in the order of the text. */
-export function placementsTypst({ docId, content, citationStyle = DEFAULT_CITATION_STYLE, useLibrary = true }: Omit<CompileRequest, 'format'>): Promise<Placement[]> {
+export function placementsTypst(request: Omit<CompileRequest, 'format'>): Promise<Placement[]> {
   if (!JUMP_BIN) return Promise.reject(new Error('Click-to-source is not installed on this server'))
-  const key = cacheKey(docId, 'map', content, citationStyle, useLibrary)
+  const { docId, userId = '' } = request
+  const key = cacheKey('map', request)
   const hit = placements.get(docId)
   if (hit?.key === key) return hit.result
   const result = (async () => {
-    const built = await buildSource(content, docId, citationStyle, useLibrary)
-    const { map } = await withSlot(() => runJump<{ map: Placement[] }>(docId, built.source, ['map', getAssetsDir(docId)]))
+    const built = await buildSource(request)
+    const { map } = await withSlot(userId, () => runJump<{ map: Placement[] }>(docId, built.source, ['map', getAssetsDir(docId)]))
     return map.filter(([offset]) => !built.isAdded(offset)).map(([offset, page, y]): Placement => [built.toContent(offset), page, y])
   })()
   placements.delete(docId)
@@ -423,6 +502,7 @@ function runJump<T>(docId: string, source: string, args: string[]): Promise<T> {
       // The same environment as the compiler, so it finds the same fonts and package cache.
       env: { PATH: process.env.PATH, HOME: process.env.HOME, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME, LANG: 'C.UTF-8' } as NodeJS.ProcessEnv,
     })
+    stopFirstWhenOutOfMemory(child)
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), TIMEOUT_MS)

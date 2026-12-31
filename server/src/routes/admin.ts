@@ -1,5 +1,5 @@
 import { Router, type Request } from 'express'
-import { requireAdmin, findUserByEmail, createUser, changePassword, signOutEverywhere, type User } from '../auth.js'
+import { requireAdmin, findUserByEmail, createUser, changePassword, signOutEverywhere, endOtherSessions, type User } from '../auth.js'
 import { h, str, HttpError, rateLimit } from '../security.js'
 import { ID_RE } from '../db.js'
 import { getSettings, saveSettings, REGISTRATION_MODES, type RegistrationMode, type ServerSettings } from '../settings.js'
@@ -92,6 +92,7 @@ admin.post('/admin/users/:userId/reset-password', rateLimit('admin-reset', 30, 3
   const pw = temporaryPassword()
   await changePassword(user.id, pw)
   if (user.id !== me(req).id) await signOutEverywhere(user.id)
+  else await endOtherSessions(user.id, req.sessionHash!)
   await audit(me(req), 'user.password-reset', user.email)
   res.json({ temporaryPassword: pw })
 }))

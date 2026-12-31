@@ -14,7 +14,7 @@ export interface PageReference {
 type Json = Record<string, unknown>
 
 /** Structured data often carries HTML inside its text ("Cards &amp; readers"). */
-const unHtml = (v: string): string => (/&(#\d+|#x[\da-f]+|[a-z]\w*);|<\/?[a-z][^>]*>/i.test(v) ? parse(v).textContent : v)
+const unHtml = (v: string): string => (/&(#\d+|#x[\da-f]+|[a-z]\w*);|<\/?[a-z][^<>]*>/i.test(v) ? parse(v).textContent : v)
 
 const clean = (v: unknown, max = 500): string =>
   typeof v === 'string' || typeof v === 'number' ? unHtml(String(v).slice(0, 5000)).replace(/[\u200b-\u200f\ufeff]/g, '').replace(/\s+/g, ' ').trim().slice(0, max) : ''
@@ -129,7 +129,10 @@ export function readPage(html: string, address: URL): PageReference {
   for (const el of root.querySelectorAll('meta')) {
     const name = (el.getAttribute('name') ?? el.getAttribute('property') ?? el.getAttribute('itemprop') ?? '').toLowerCase()
     const content = clean(el.getAttribute('content'))
-    if (name && content) meta.set(name, [...(meta.get(name) ?? []), content])
+    if (!name || !content) continue
+    const same = meta.get(name)
+    if (same) same.push(content)
+    else meta.set(name, [content])
   }
   const first = (...names: string[]) => names.map(n => meta.get(n)?.[0]).find(Boolean) ?? ''
   const text = (el: HTMLElement | null | undefined) => clean(el?.textContent)

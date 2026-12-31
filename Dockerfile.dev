@@ -7,9 +7,10 @@ WORKDIR /jump
 COPY server/jump/ ./
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/jump/target \
-    cargo build --release && cp target/release/folio-jump /folio-jump
+    cargo build --release --locked && cp target/release/folio-jump /folio-jump
 
 FROM node:26-trixie-slim
+# The checksums below belong to this version: change them together.
 ARG TYPST_VERSION=v0.15.1
 
 RUN apt-get update \
@@ -17,11 +18,12 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && arch="$(dpkg --print-architecture)" \
   && case "$arch" in \
-    amd64) typst_arch="x86_64-unknown-linux-musl" ;; \
-    arm64) typst_arch="aarch64-unknown-linux-musl" ;; \
+    amd64) typst_arch="x86_64-unknown-linux-musl"; typst_sha="a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c" ;; \
+    arm64) typst_arch="aarch64-unknown-linux-musl"; typst_sha="5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee" ;; \
     *) echo "Unsupported architecture: $arch" && exit 1 ;; \
   esac \
   && curl -fsSL "https://github.com/typst/typst/releases/download/${TYPST_VERSION}/typst-${typst_arch}.tar.xz" -o /tmp/typst.tar.xz \
+  && echo "${typst_sha}  /tmp/typst.tar.xz" | sha256sum -c - \
   && tar -xJf /tmp/typst.tar.xz -C /tmp \
   && install -m 0755 /tmp/typst-*/typst /usr/local/bin/typst \
   && rm -rf /tmp/typst*

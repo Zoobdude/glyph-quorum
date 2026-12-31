@@ -122,7 +122,7 @@ docker compose exec -u node folio node dist/cli.js someone@example.com
 Each user has a private library under **Reference library** in the account menu. In any document, `@Smith2020` renders as "Smith (2020)" and `[@Smith2020]` as "(Smith, 2020)", and a bibliography is appended automatically.
 
 - Citations are looked up in the libraries of the document's **owner and the editors it is shared with**, owner first, so every collaborator sees the same result.
-- Only the entries a document cites are used; the rest of a library is never exposed to collaborators.
+- Only the entries a document cites are used; the rest of a library stays out of the document. Anyone who can edit the document can cite, and so see, an entry whose key they know; viewers cannot.
 - A `.bib` file uploaded to a document takes priority over library entries with the same key.
 - Each document can switch the library off.
 - Add a reference from a link or a DOI: Folio reads the title, author, date and website from the page and shows them for you to check. In a document, type `/cite` (or use **Refs → Cite or add**) and paste the link to add and cite it in one go; if the cursor is on a link in the text, that link is used and replaced by the citation.
@@ -157,10 +157,11 @@ The assistant acts as you: it can open the documents you can, and change only th
 - Passwords are hashed with scrypt and a per-password salt. Sessions are random tokens in `HttpOnly`, `SameSite=Lax` cookies (also `Secure` over HTTPS); only a hash is stored.
 - Every API call and live connection is authorised per document on the server. Viewers are read-only at the protocol level.
 - Cross-site requests and WebSocket connections are rejected; sign-in, sign-up, setup, compiling and uploads are rate limited.
-- Personal access tokens (for `/mcp`) are random and stored only as a hash. Disabling an account, an administrator resetting its password, or signing it out everywhere also revokes its tokens.
-- Disabling an account or resetting its password signs it out everywhere. The last administrator cannot be removed.
+- Personal access tokens (for `/mcp`) are random and stored only as a hash. Changing or resetting the account's password, disabling it, or signing it out everywhere also revokes its tokens.
+- Signing out closes that session's live connections, and changing a password signs out every other device. Disabling an account or resetting its password signs it out everywhere. The last administrator cannot be removed.
 - A strict Content-Security-Policy is sent with every response, and uploaded files are served sandboxed.
-- Typst's file access is confined to the document's folder, with a time limit and bounded concurrency.
+- Typst's file access is confined to the document's folder, with a time limit and bounded concurrency shared fairly between users. If memory runs out, the compile is stopped rather than the server.
+- People who open a document through its link do not see anyone's email address, and viewers can only see references the document cites.
 - The container runs as an unprivileged user.
 
 ## Development
