@@ -17,7 +17,7 @@ const preview = (s: string, n = 60) => JSON.stringify(s.length > n ? `${s.slice(
 export function locate(text: string, find: string, occurrence?: number): number {
   if (!find) throw new ToolError('The text to find is empty. Quote the passage you mean exactly.')
   const hits: number[] = []
-  for (let i = text.indexOf(find); i !== -1 && hits.length < 10_000; i = text.indexOf(find, i + 1)) hits.push(i)
+  for (let i = text.indexOf(find); i !== -1 && hits.length < Math.max(1000, occurrence ?? 0) && hits.length < 10_000; i = text.indexOf(find, i + 1)) hits.push(i)
   if (hits.length === 0) {
     throw new ToolError(`Not found: ${preview(find)}. Copy the text exactly as read_document shows it, without the line numbers.`)
   }
@@ -51,7 +51,9 @@ export function narrow(find: string, replace: string): { offset: number; remove:
 }
 
 const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu
+/** Work allowed for telling words apart, for one edit and for all the edits of one request. */
 const MAX_DIFF_CELLS = 4_000_000
+const MAX_TOTAL_DIFF_CELLS = 12_000_000
 
 /**
  * Split one replacement into the separate word-level changes it makes, so each can
@@ -59,10 +61,12 @@ const MAX_DIFF_CELLS = 4_000_000
  * "Teh"→"The" and "is"→"are"). Changes separated only by spaces or punctuation
  * are kept together, so a rewritten phrase stays one readable change.
  */
-export function hunks(find: string, replace: string): { offset: number; remove: string; insert: string }[] {
+export function hunks(find: string, replace: string, budget = { cells: MAX_TOTAL_DIFF_CELLS }): { offset: number; remove: string; insert: string }[] {
   const outer = narrow(find, replace)
   const a = outer.remove.match(TOKEN) ?? [], b = outer.insert.match(TOKEN) ?? []
-  if (!a.length || !b.length || a.length * b.length > MAX_DIFF_CELLS) return outer.remove || outer.insert ? [outer] : []
+  const cells = a.length * b.length
+  if (!cells || cells > Math.min(MAX_DIFF_CELLS, budget.cells)) return outer.remove || outer.insert ? [outer] : []
+  budget.cells -= cells
 
   // Longest common subsequence of tokens, filled from the end.
   const w = b.length + 1, lcs = new Uint32Array((a.length + 1) * w)
@@ -104,10 +108,11 @@ export function hunks(find: string, replace: string): { offset: number; remove: 
  */
 export function planEdits(text: string, edits: EditRequest[]): PlannedEdit[] {
   const planned: PlannedEdit[] = []
+  const budget = { cells: MAX_TOTAL_DIFF_CELLS }
   edits.forEach((e, n) => {
     try {
       const at = locate(text, e.find, e.occurrence)
-      for (const { offset, remove, insert } of hunks(e.find, e.replace)) planned.push({ index: at + offset, remove, insert, source: n })
+      for (const { offset, remove, insert } of hunks(e.find, e.replace, budget)) planned.push({ index: at + offset, remove, insert, source: n })
     } catch (err) {
       if (err instanceof ToolError && edits.length > 1) throw new ToolError(`Edit ${n + 1}: ${err.message}`)
       throw err

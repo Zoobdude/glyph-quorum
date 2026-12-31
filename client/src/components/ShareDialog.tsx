@@ -124,7 +124,7 @@ function PersonRow({ user, children }: { user: Person; children: React.ReactNode
       <Avatar name={user.name} color={user.color} size={34} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="truncate" style={{ fontWeight: 550 }}>{user.name}</div>
-        <div className="truncate" style={{ fontSize: 12, color: 'var(--subtext)' }}>{user.email}</div>
+        {user.email && <div className="truncate" style={{ fontSize: 12, color: 'var(--subtext)' }}>{user.email}</div>}
       </div>
       {children}
     </div>

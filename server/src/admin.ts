@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'crypto'
+import { createHash, randomBytes, randomInt } from 'crypto'
 import { readdirSync, statSync } from 'fs'
 import { join } from 'path'
 import { db, dialect, newId, ASSETS_DIR, now, ms, msOrNull } from './db.js'
@@ -11,9 +11,8 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 /** A random password that is easy to read out or type: 4 groups of 4 unambiguous characters (~80 bits). */
 export function temporaryPassword(): string {
   const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789'
-  const bytes = randomBytes(16)
   let out = ''
-  for (let i = 0; i < 16; i++) out += alphabet[bytes[i] % alphabet.length] + (i % 4 === 3 && i < 15 ? '-' : '')
+  for (let i = 0; i < 16; i++) out += alphabet[randomInt(alphabet.length)] + (i % 4 === 3 && i < 15 ? '-' : '')
   return out
 }
 

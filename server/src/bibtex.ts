@@ -14,11 +14,14 @@ export const TYPE_RE = /^[a-z]{2,20}$/
 export const cleanKey = (key: string): string =>
   key.normalize('NFKD').replace(/[^A-Za-z0-9_:-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80)
 
+/** Longest field value kept. */
+const MAX_VALUE = 20_000
+
 const MONTHS = new Set(['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'])
 
 export function parseBibtex(text: string): { entries: BibEntry[]; skipped: number } {
   const entries: BibEntry[] = []
-  const macros: Record<string, string> = {}
+  const macros: Record<string, string> = Object.create(null)
   let skipped = 0
   let i = 0
   const n = text.length
@@ -50,6 +53,8 @@ export function parseBibtex(text: string): { entries: BibEntry[]; skipped: numbe
   const value = (): string => {
     let out = ''
     for (;;) {
+      // Macros can be built from macros, doubling each time, so this cannot wait until the end.
+      out = out.slice(0, MAX_VALUE)
       ws()
       if (text[i] === '{') out += braced()
       else if (text[i] === '"') out += quoted()
@@ -64,7 +69,7 @@ export function parseBibtex(text: string): { entries: BibEntry[]; skipped: numbe
       if (text[i] === '#') { i++; continue }
       break
     }
-    return out.replace(/\s+/g, ' ').trim()
+    return out.replace(/\s+/g, ' ').trim().slice(0, MAX_VALUE)
   }
 
   while (i < n) {
@@ -104,7 +109,7 @@ export function parseBibtex(text: string): { entries: BibEntry[]; skipped: numbe
       i++
       const name = fm[0].toLowerCase()
       const v = value()
-      if (FIELD_RE.test(name) && v && Object.keys(fields).length < 60) fields[name] = v.slice(0, 20_000)
+      if (FIELD_RE.test(name) && v && Object.keys(fields).length < 60) fields[name] = v
     }
     const key = cleanKey(rawKey)
     if (key && TYPE_RE.test(type) && Object.keys(fields).length > 0) entries.push({ type, key, fields })

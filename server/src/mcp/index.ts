@@ -61,7 +61,14 @@ export function mcpRouter(): Router {
 
 const rpcError = (code: number, message: string) => ({ jsonrpc: '2.0', error: { code, message }, id: null })
 
+function tooMany(res: Response): void {
+  res.setHeader('Retry-After', 60)
+  res.status(429).json(rpcError(-32000, 'Too many requests — wait a minute and try again.'))
+}
+
 async function handle(req: Request, res: Response): Promise<void> {
+  // Per address, before the token is looked up, like the rest of the API.
+  if (!allow(`mcp-ip:${req.ip}`, 900, 60_000)) { tooMany(res); return }
   const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1]
   const auth = bearer ? await userFromToken(bearer) : null
   if (!auth) {
@@ -76,8 +83,7 @@ async function handle(req: Request, res: Response): Promise<void> {
     return
   }
   if (!allow(`mcp:${auth.user.id}`, 240, 60_000)) {
-    res.setHeader('Retry-After', 60)
-    res.status(429).json(rpcError(-32000, 'Too many requests — wait a minute and try again.'))
+    tooMany(res)
     return
   }
   const server = buildServer(auth.user, auth.tokenName)
@@ -277,8 +283,10 @@ function buildServer(user: User, tokenName: string): McpServer {
     annotations: { readOnlyHint: true },
   }, ({ document_id }) => run(async () => {
     const { doc } = await open(document_id)
+    // The same allowances as in the app.
+    if (!allow(`compile:${user.id}`, 90, 60_000)) throw new ToolError(BUSY)
     const { content, citationStyle, useLibrary } = await readDocument(doc.id)
-    const result = await compileTypst({ docId: doc.id, content, citationStyle, useLibrary })
+    const result = await compileTypst({ docId: doc.id, content, citationStyle, useLibrary, userId: user.id })
     if (result.ok) return 'The document compiles without errors.'
     if (result.error === BUSY) throw new ToolError(BUSY)
     return `Typst reported errors:\n${result.error}`
@@ -290,6 +298,7 @@ function buildServer(user: User, tokenName: string): McpServer {
     inputSchema: { title: z.string().min(1).max(120), content: z.string().max(MAX_CONTENT) },
     annotations: { destructiveHint: false },
   }, ({ title, content }) => run(async () => {
+    if (!allow(`create:${user.id}`, 120, 3600_000)) throw new ToolError('Too many new documents in the last hour. Try again later.')
     const id = await createDocument(user.id, cleanTitle(title), content.replace(/\r\n/g, '\n'))
     return `Created document ${id}.`
   }))

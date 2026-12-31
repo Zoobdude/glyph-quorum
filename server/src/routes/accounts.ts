@@ -103,7 +103,7 @@ router.post('/auth/password', requireUser, rateLimit('password', 10, 15 * 60_000
     throw new HttpError(403, 'Current password is incorrect')
   }
   await changePassword(me(req).id, next)
-  await endOtherSessions(me(req).id, req.sessionHash!) // sign out everywhere else
+  await endOtherSessions(me(req).id, req.sessionHash!) // sign out everywhere else, AI assistants included
   res.json({ ok: true })
 }))
 

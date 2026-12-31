@@ -86,31 +86,42 @@ export async function startSession(req: Request, res: Response, userId: string):
 }
 
 export async function endSession(req: Request, res: Response): Promise<void> {
-  if (req.sessionHash) await db.session.deleteMany({ where: { tokenHash: req.sessionHash } })
+  if (req.user && req.sessionHash) {
+    await db.session.deleteMany({ where: { tokenHash: req.sessionHash } })
+    closeSockets(req.user.id, hash => hash === req.sessionHash)
+  }
   res.clearCookie(SESSION_COOKIE, { path: '/' })
 }
 
+/** After a password change: only the session that made it stays signed in. Whoever knew the old password may have made access tokens too. */
 export async function endOtherSessions(userId: string, keepHash: string): Promise<void> {
   await db.session.deleteMany({ where: { userId, tokenHash: { not: keepHash } } })
+  await db.accessToken.deleteMany({ where: { userId } })
+  closeSockets(userId, hash => hash !== keepHash)
 }
 
 // ── Live connections per user ────────────────────────────────────────────────
 
-const sockets = new Map<string, Set<{ close(code?: number, reason?: string): void }>>()
+/** By user, each socket with the hash of the session that opened it. */
+const sockets = new Map<string, Map<{ close(code?: number, reason?: string): void }, string>>()
 
-/** Remember a user's open WebSocket so it can be cut off when their account changes. */
-export function trackSocket(userId: string, ws: { close(code?: number, reason?: string): void; once(event: 'close', cb: () => void): unknown }): void {
-  let set = sockets.get(userId)
-  if (!set) sockets.set(userId, (set = new Set()))
-  set.add(ws)
-  ws.once('close', () => { set!.delete(ws); if (set!.size === 0) sockets.delete(userId) })
+/** Remember a user's open WebSocket so it can be cut off when they sign out or their account changes. */
+export function trackSocket(userId: string, sessionHash: string, ws: { close(code?: number, reason?: string): void; once(event: 'close', cb: () => void): unknown }): void {
+  let open = sockets.get(userId)
+  if (!open) sockets.set(userId, (open = new Map()))
+  open.set(ws, sessionHash)
+  ws.once('close', () => { open!.delete(ws); if (open!.size === 0 && sockets.get(userId) === open) sockets.delete(userId) })
+}
+
+function closeSockets(userId: string, which: (sessionHash: string) => boolean = () => true): void {
+  for (const [ws, hash] of sockets.get(userId) ?? []) if (which(hash)) ws.close(4401, 'Signed out')
 }
 
 /** Sign a user out everywhere: delete every session and access token, and close every live editing connection. */
 export async function signOutEverywhere(userId: string): Promise<void> {
   await db.session.deleteMany({ where: { userId } })
   await db.accessToken.deleteMany({ where: { userId } })
-  for (const ws of sockets.get(userId) ?? []) ws.close(4401, 'Signed out')
+  closeSockets(userId)
 }
 
 export const liveUserCount = (): number => sockets.size
@@ -139,10 +150,8 @@ async function lookupSession(cookieHeader: string | undefined): Promise<SessionL
   return { user: toUser(row.user), hash, expiresAt: ms(row.expiresAt), token }
 }
 
-/** Resolve the signed-in user for a raw HTTP request (used for WebSocket upgrades). */
-export async function userFromRequest(req: IncomingMessage): Promise<User | null> {
-  return (await lookupSession(req.headers.cookie))?.user ?? null
-}
+/** Resolve the signed-in user and session for a raw HTTP request (used for WebSocket upgrades). */
+export const sessionFromRequest = (req: IncomingMessage): Promise<{ user: User; hash: string } | null> => lookupSession(req.headers.cookie)
 
 /** Express middleware: attaches req.user when a valid session cookie is present. */
 export function authenticate(req: Request, res: Response, next: NextFunction): void {

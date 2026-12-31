@@ -10,8 +10,12 @@ export const sharing = Router()
 const router = sharing
 
 router.get('/docs/:id/members', h(async (req, res) => {
-  const { doc } = await access(req)
-  res.json({ ...await listMembers(doc), linkAccess: doc.linkAccess })
+  const { doc, role } = await access(req)
+  const { owner, members } = await listMembers(doc)
+  // Someone who only has the link sees who is here, but not how to contact them.
+  const invited = role === 'owner' || members.some(m => m.id === me(req).id)
+  const shown = <P extends { email: string }>(person: P): P => (invited ? person : { ...person, email: '' })
+  res.json({ owner: owner && shown(owner), members: members.map(shown), linkAccess: doc.linkAccess })
 }))
 
 router.put('/docs/:id/members', rateLimit('share', 60, 3600_000, byUser), h(async (req, res) => {

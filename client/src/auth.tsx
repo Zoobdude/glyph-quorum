@@ -202,6 +202,7 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [pwError, setPwError] = useState('')
+  const [passwordChanges, setPasswordChanges] = useState(0)
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -218,7 +219,8 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
     try {
       await api('/auth/password', { body: { current, next } })
       setCurrent(''); setNext('')
-      toast('Password changed — other devices were signed out')
+      setPasswordChanges(n => n + 1)
+      toast('Password changed — other devices and AI assistants were signed out')
     } catch (err) { setPwError((err as Error).message) }
   }
 
@@ -258,12 +260,14 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
           <label className="label" htmlFor="acc-next">New password</label>
           <input id="acc-next" className="input" type="password" autoComplete="new-password" minLength={8} maxLength={200} value={next} required onChange={e => setNext(e.target.value)} />
         </div>
+        <p className="hint" style={{ marginBottom: 12 }}>This signs out your other devices and revokes the AI assistant tokens below.</p>
         <button className="btn" disabled={!current || next.length < 8}>Change password</button>
       </form>
 
       <div className="menu-sep" style={{ margin: '22px 0 18px' }} />
 
-      <AiAccess />
+      {/* Changing the password revokes every token, so the list is read again. */}
+      <AiAccess key={passwordChanges} />
     </Modal>
   )
 }
