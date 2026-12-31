@@ -28,6 +28,9 @@ const MAX_ZOOM = 3
 /** While zooming, pages are stretched; they are redrawn sharply once the zoom has settled for this long. */
 const ZOOM_SETTLE_MS = 140
 
+/** How long a glide takes: longer for places further away, but never long enough to wait for. */
+const glideTime = (screens: number): number => Math.min(900, 280 + 120 * Math.log2(1 + screens))
+
 /** Safari's own pinch events (trackpads, and touch alongside the standard touch events). */
 interface GestureEvent extends UIEvent { scale: number; clientX: number; clientY: number }
 
@@ -122,6 +125,58 @@ export const Preview = memo(function Preview({ pdfBytes, error, isCompiling, onL
     })
   }, [])
 
+  /** The glide under way: where on the pages it ends, and how to stop it. */
+  const glide = useRef<{ end: () => number; stop: () => void } | null>(null)
+
+  /**
+   * Scroll smoothly until this place (a page index and a height in pt) is `lead` px below the top.
+   * The browser's own smooth scrolling aims once, at a fixed position, and arrives before a page far
+   * away has been drawn. This one draws that page first, and keeps aim if pages change on the way.
+   */
+  const glideTo = useCallback((index: number, y: number, lead: number) => {
+    const root = scrollRef.current
+    if (!root) return
+    const moving = !!glide.current
+    glide.current?.stop()
+    const end = () => {
+      const host = pageRefs.current[index]
+      if (!host) return root.scrollTop
+      const top = root.scrollTop + host.getBoundingClientRect().top - root.getBoundingClientRect().top + y * scaleRef.current - lead
+      return Math.max(0, Math.min(root.scrollHeight - root.clientHeight, top))
+    }
+    const from = root.scrollTop
+    const distance = Math.abs(end() - from)
+    if (distance < 1) return
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { root.scrollTop = end(); return }
+
+    const early = !visible.current.has(index)
+    if (early) { visible.current.add(index); renderPage(index) }
+    const duration = glideTime(distance / root.clientHeight)
+    let started = 0
+    let frame = 0
+    const stop = () => {
+      cancelAnimationFrame(frame)
+      glide.current = null
+      // Stopped on the way: the observer never saw the page, so it would not take it off the list.
+      const box = early && pageRefs.current[index]?.getBoundingClientRect()
+      const view = root.getBoundingClientRect()
+      if (box && (box.top > view.bottom || box.bottom < view.top)) visible.current.delete(index)
+    }
+    const step = (now: number) => {
+      started ||= now
+      const t = Math.min(1, (now - started) / duration)
+      // Speed up and slow down, or only slow down when already moving.
+      const eased = moving || t >= 0.5 ? 1 - (moving ? 1 : 4) * (1 - t) ** 3 : 4 * t ** 3
+      root.scrollTop = from + (end() - from) * eased
+      if (t < 1) frame = requestAnimationFrame(step)
+      else stop()
+    }
+    frame = requestAnimationFrame(step)
+    glide.current = { end, stop }
+  }, [renderPage])
+
+  useEffect(() => () => glide.current?.stop(), [])
+
   // Render pages as they approach the viewport…
   useEffect(() => {
     const root = scrollRef.current
@@ -150,6 +205,7 @@ export const Preview = memo(function Preview({ pdfBytes, error, isCompiling, onL
     const root = scrollRef.current
     const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next))
     if (!root || z === zoomRef.current) return
+    glide.current?.stop()
     const box = root.getBoundingClientRect()
     const x = clientX ?? box.left + box.width / 2
     const y = clientY ?? box.top + box.height / 2
@@ -189,14 +245,9 @@ export const Preview = memo(function Preview({ pdfBytes, error, isCompiling, onL
     if ('url' in target) {
       if (/^(https?|mailto):/i.test(target.url)) window.open(target.url, '_blank', 'noopener,noreferrer')
     } else if ('page' in target) {
-      const host = pageRefs.current[target.page - 1]
-      const root = scrollRef.current
-      if (host && root) {
-        const top = root.scrollTop + host.getBoundingClientRect().top - root.getBoundingClientRect().top
-        root.scrollTo({ top: top + target.y * scaleRef.current - 40, behavior: 'smooth' })
-      }
+      glideTo(target.page - 1, target.y, 40)
     }
-  }, [onLocate])
+  }, [onLocate, glideTo])
 
   // Follow the cursor. Moving only when the place is out of view keeps the page still while a line is being written.
   const reached = useRef<PreviewTarget | null>(null)
@@ -207,25 +258,25 @@ export const Preview = memo(function Preview({ pdfBytes, error, isCompiling, onL
     if (!root || !host || !loaded || target.page > loaded.sizes.length || scale <= 0 || reached.current === target) return
     reached.current = target
     const view = root.clientHeight
-    const y = host.getBoundingClientRect().top - root.getBoundingClientRect().top + target.y * scale
+    // Measured from where the preview is heading, if it is on its way somewhere.
+    const heading = (glide.current?.end() ?? root.scrollTop) - root.scrollTop
+    const y = host.getBoundingClientRect().top - root.getBoundingClientRect().top + target.y * scale - heading
     const margin = Math.min(48, view / 6)
-    if (y >= margin && y <= view - margin) return
-    const by = y - view * 0.4
-    // Far away, gliding would only show pages that have not been drawn yet.
-    root.scrollBy({ top: by, behavior: Math.abs(by) < view * 1.5 && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' })
-  }, [target, loaded, scale])
+    if (y < margin || y > view - margin) glideTo(target.page - 1, target.y, view * 0.4)
+  }, [target, loaded, scale, glideTo])
 
   useEffect(() => {
     const root = scrollRef.current
-    if (!root || !onUserScroll) return
+    if (!root) return
+    const byHand = () => { glide.current?.stop(); onUserScroll?.() }
     // The scroll event itself does not say who scrolled. A press on the panel but not on a page is on its scrollbar.
-    const press = (e: PointerEvent) => { if (e.target === root) onUserScroll() }
-    root.addEventListener('wheel', onUserScroll, { passive: true })
-    root.addEventListener('touchmove', onUserScroll, { passive: true })
+    const press = (e: PointerEvent) => { if (e.target === root) byHand() }
+    root.addEventListener('wheel', byHand, { passive: true })
+    root.addEventListener('touchmove', byHand, { passive: true })
     root.addEventListener('pointerdown', press)
     return () => {
-      root.removeEventListener('wheel', onUserScroll)
-      root.removeEventListener('touchmove', onUserScroll)
+      root.removeEventListener('wheel', byHand)
+      root.removeEventListener('touchmove', byHand)
       root.removeEventListener('pointerdown', press)
     }
   }, [onUserScroll])
