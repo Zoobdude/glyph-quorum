@@ -123,6 +123,10 @@ html, body, #root {
   text-rendering: optimizeLegibility;
   background: var(--bg);
 }
+/* Swiping past the end of a list must not drag the page itself. */
+html, body { overscroll-behavior: none; }
+/* The part of the screen not covered by an on-screen keyboard; set in viewport.ts, else the whole window. */
+#root { position: fixed; top: var(--view-top, 0px); left: 0; right: 0; height: var(--view-height, 100%); }
 
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -226,7 +230,7 @@ code { font-family: var(--mono); }
 /* ── Modals ──────────────────────────────────────────────────────────────── */
 
 .modal-backdrop {
-  position: fixed; inset: 0; z-index: 900; padding: 20px;
+  position: fixed; inset: var(--view-top, 0px) 0 var(--view-below, 0px); z-index: 900; padding: 20px;
   display: flex; align-items: center; justify-content: center;
   background: var(--scrim); animation: fade .12s ease;
 }
@@ -253,7 +257,7 @@ code { font-family: var(--mono); }
 .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .badge { display: inline-block; padding: 1px 7px; font-size: 11px; font-weight: 600; color: var(--subtext); background: var(--track); border-radius: 10px; }
 
-.toasts { position: fixed; left: 50%; bottom: 24px; z-index: 1100; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+.toasts { position: fixed; left: 50%; bottom: calc(24px + var(--view-below, 0px)); z-index: 1100; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { padding: 9px 16px; font-size: 13px; color: #fff; background: var(--toast); border-radius: 9px; box-shadow: var(--shadow-lg); animation: pop .14s ease; }
 .toast.error { background: #b91c1c; }
 
@@ -393,8 +397,9 @@ code { font-family: var(--mono); }
   .sidebar { position: absolute; z-index: 20; top: 6px; right: 6px; bottom: 6px; max-width: calc(100% - 12px); box-shadow: var(--shadow-lg); }
 }
 
-/* Tapping a button twice (zoom, font size) must not zoom the page. */
-.ed-top, .ed-body { touch-action: manipulation; }
+/* The editor fills the screen, so a swipe outside its scrolling parts has nothing to move and must not drag
+   the page. (Scrolling parts are not affected.) Tapping a button twice must not zoom the page either. */
+.ed-top, .ed-body, .banner { touch-action: pinch-zoom; }
 @media (pointer: coarse) {
   .icon-btn { width: 36px; height: 36px; }
   .panel-foot { height: 42px; }

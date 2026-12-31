@@ -232,6 +232,15 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
       }
     })
 
+    // An on-screen keyboard makes the editor shorter: keep the line being written in view.
+    let height = ed.getLayoutInfo().height
+    ed.onDidLayoutChange(info => {
+      const shrunk = info.height < height
+      height = info.height
+      const pos = ed.getPosition()
+      if (shrunk && pos && ed.hasTextFocus()) ed.revealPositionInCenterIfOutsideViewport(pos)
+    })
+
     ed.onDidChangeCursorPosition(e => {
       const slash = slashPosRef.current
       if (!slash) return

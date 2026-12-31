@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { visibleArea } from '../lib/viewport'
 
 // ── Icons (inline SVG, 24px grid, stroke) ────────────────────────────────────
 
@@ -86,16 +87,17 @@ export function Menu({ anchor, onClose, align = 'left', children }: MenuProps) {
     const el = ref.current
     if (!el) return
     const { width, height } = el.getBoundingClientRect()
+    const area = visibleArea()
     let left: number, top: number
     if (anchor instanceof HTMLElement) {
       const r = anchor.getBoundingClientRect()
       left = align === 'right' ? r.right - width : r.left
       top = r.bottom + 6
-      if (top + height > window.innerHeight - 8) top = Math.max(8, r.top - height - 6)
+      if (top + height > area.bottom - 8) top = Math.max(area.top + 8, r.top - height - 6)
     } else {
       left = anchor.x
       top = anchor.y
-      if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8)
+      if (top + height > area.bottom - 8) top = Math.max(area.top + 8, area.bottom - height - 8)
     }
     setPos({ left: Math.max(8, Math.min(left, window.innerWidth - width - 8)), top })
   }, [anchor, align])
