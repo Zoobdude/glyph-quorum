@@ -1,12 +1,10 @@
 import * as monaco from 'monaco-editor'
 import { TYPST_LANGUAGE_ID } from './typstLanguage'
+import { INITIAL_STATE, PROSE_TYPES, isAtTopLevel, tokenizeLine } from './typstTokenizer'
 import type { SpellReply, SpellRequest } from './spell.worker'
 
-/** Monarch token types (see typstLanguage.ts) that represent checkable prose,
- *  as opposed to code, math, comments, raw blocks, references, etc. */
-const PROSE_TOKEN_TYPES = new Set(['', 'bold.typst', 'italic.typst'])
-
-const WORD_RE = /[A-Za-z][A-Za-z'’-]*/g
+/** Not part of something with digits in it, like 3rd or mp3. */
+const WORD_RE = /(?<![\p{L}\p{N}])\p{L}(?:[\p{L}\p{M}'’-]*[\p{L}\p{M}])?(?![\p{L}\p{M}\p{N}])/gu
 
 export interface SpellIssue {
   word: string
@@ -69,15 +67,14 @@ interface Block { words: SpellIssue[]; lines: number; complete: boolean }
 /** The blocks of text seen in the last pass, so only what was edited since is tokenized again. */
 let blocks = new Map<string, Block>()
 
-/** The document's prose words (skipping code, math, comments, raw blocks,
- *  labels/refs, numbers) and where they are. */
+/** The words written for the reader (not code, math, comments, raw blocks, links, labels or references) and where they are. */
 function proseWords(text: string): SpellIssue[] {
   const paragraphs = text.split('\n\n')
   const found: SpellIssue[] = []
   const seen: typeof blocks = new Map()
   let line = 0
   for (let i = 0; i < paragraphs.length;) {
-    // A comment, formula or raw block can run over blank lines: take in more until it is closed.
+    // A function call, comment, formula or raw block can run over blank lines: take in more until it is closed.
     let size = 1
     let block: Block
     for (;; size *= 2) {
@@ -98,37 +95,22 @@ function proseWords(text: string): SpellIssue[] {
 function scanBlock(text: string): Block {
   const found: SpellIssue[] = []
   const lines = text.split('\n')
-  // A plain word added on a line of its own is only read as prose if nothing is still open.
-  const tokensByLine = monaco.editor.tokenize(`${text}\nx`, TYPST_LANGUAGE_ID)
-  const complete = tokensByLine[lines.length]?.[0]?.type === ''
+  let state = INITIAL_STATE
 
   for (let i = 0; i < lines.length; i++) {
-    const lineContent = lines[i]
-    const tokens = tokensByLine[i] ?? []
-    for (let t = 0; t < tokens.length; t++) {
-      const token = tokens[t]
-      if (!PROSE_TOKEN_TYPES.has(token.type)) continue
-      let segStart = token.offset
-      let segEnd = t + 1 < tokens.length ? tokens[t + 1].offset : lineContent.length
-      if (token.type === 'bold.typst' || token.type === 'italic.typst') {
-        // Strip the *…* or _..._ delimiters themselves.
-        segStart += 1
-        segEnd -= 1
+    const line = tokenizeLine(lines[i], state)
+    state = line.state
+    line.tokens.forEach((token, t) => {
+      if (!PROSE_TYPES.has(token.type)) return
+      const segment = lines[i].slice(token.offset, line.tokens[t + 1]?.offset)
+      for (const m of segment.matchAll(WORD_RE)) {
+        if (!isCheckable(m[0])) continue
+        const startColumn = token.offset + m.index + 1
+        found.push({ word: m[0], lineNumber: i + 1, startColumn, endColumn: startColumn + m[0].length })
       }
-      if (segEnd <= segStart) continue
-
-      const segment = lineContent.slice(segStart, segEnd)
-      WORD_RE.lastIndex = 0
-      let m: RegExpExecArray | null
-      while ((m = WORD_RE.exec(segment))) {
-        const word = m[0]
-        if (!isCheckable(word)) continue
-        const startColumn = segStart + m.index + 1
-        found.push({ word, lineNumber: i + 1, startColumn, endColumn: startColumn + word.length })
-      }
-    }
+    })
   }
-  return { words: found, lines: lines.length, complete }
+  return { words: found, lines: lines.length, complete: isAtTopLevel(state) }
 }
 
 /** Words the dictionary doesn't recognize. The lookup itself happens in a worker. */

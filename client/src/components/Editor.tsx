@@ -49,13 +49,15 @@ interface Props {
   dictionary: string[]
   onAddToDictionary: (word: string) => void
   readOnly?: boolean
+  /** The /cite command was chosen. */
+  onCite?: () => void
   /** An image was pasted into the editor; the editor's selection at that moment is where it belongs. */
   onPasteImage?: (file: File) => void
   /** Files were dragged in from outside the page and dropped at this position. */
   onDropFiles?: (files: File[], position: monaco.IPosition) => void
 }
 
-export const Editor = memo(function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false, onPasteImage, onDropFiles }: Props) {
+export const Editor = memo(function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false, onCite, onPasteImage, onDropFiles }: Props) {
   const editorRef      = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const themeName      = useTheme().theme === 'dark' ? 'folio-typst-dark' : 'folio-typst'
   const themeNameRef   = useRef(themeName)
@@ -78,6 +80,9 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
   const paletteRef = useRef(palette)
   paletteRef.current = palette
 
+  const onCiteRef = useRef(onCite)
+  onCiteRef.current = onCite
+
   const doInsert = useCallback((cmd: SlashCommand) => {
     const ed    = editorRef.current
     const slash = slashPosRef.current
@@ -93,6 +98,11 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     setTimeout(() => {
       ed.setSelection(new monaco.Selection(sl, sc, el, ec))
       ed.focus()
+      if (cmd.action === 'cite') {
+        ed.executeEdits('slash', [{ range: new monaco.Range(sl, sc, el, ec), text: '' }])
+        onCiteRef.current?.()
+        return
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const ctrl = ed.getContribution('snippetController2') as any
       if (ctrl?.insert) {
@@ -220,6 +230,15 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
       } else {
         if (paletteRef.current.open) closePalette()
       }
+    })
+
+    // An on-screen keyboard makes the editor shorter: keep the line being written in view.
+    let height = ed.getLayoutInfo().height
+    ed.onDidLayoutChange(info => {
+      const shrunk = info.height < height
+      height = info.height
+      const pos = ed.getPosition()
+      if (shrunk && pos && ed.hasTextFocus()) ed.revealPositionInCenterIfOutsideViewport(pos)
     })
 
     ed.onDidChangeCursorPosition(e => {

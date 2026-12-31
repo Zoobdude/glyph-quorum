@@ -4,6 +4,9 @@ import App from './App'
 import '@fontsource-variable/inter/wght.css'
 import '@fontsource-variable/jetbrains-mono/wght.css'
 import './styles.css'
+import { trackViewport } from './lib/viewport'
+
+trackViewport()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

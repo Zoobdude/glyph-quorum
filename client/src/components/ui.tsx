@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { visibleArea } from '../lib/viewport'
 
 // ── Icons (inline SVG, 24px grid, stroke) ────────────────────────────────────
 
@@ -86,16 +87,17 @@ export function Menu({ anchor, onClose, align = 'left', children }: MenuProps) {
     const el = ref.current
     if (!el) return
     const { width, height } = el.getBoundingClientRect()
+    const area = visibleArea()
     let left: number, top: number
     if (anchor instanceof HTMLElement) {
       const r = anchor.getBoundingClientRect()
       left = align === 'right' ? r.right - width : r.left
       top = r.bottom + 6
-      if (top + height > window.innerHeight - 8) top = Math.max(8, r.top - height - 6)
+      if (top + height > area.bottom - 8) top = Math.max(area.top + 8, r.top - height - 6)
     } else {
       left = anchor.x
       top = anchor.y
-      if (top + height > window.innerHeight - 8) top = Math.max(8, window.innerHeight - height - 8)
+      if (top + height > area.bottom - 8) top = Math.max(area.top + 8, area.bottom - height - 8)
     }
     setPos({ left: Math.max(8, Math.min(left, window.innerWidth - width - 8)), top })
   }, [anchor, align])
@@ -178,11 +180,14 @@ export function Modal({ title, onClose, children, footer, width }: {
   title: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; width?: number
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  // Callers pass a new function on every render; that must not move the focus while someone is typing.
+  const close = useRef(onClose)
+  close.current = onClose
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { onClose(); return }
+      if (e.key === 'Escape') { close.current(); return }
       if (e.key !== 'Tab' || !ref.current) return
       // Keep keyboard focus inside the dialog.
       const focusable = ref.current.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, textarea, a[href]')
@@ -196,7 +201,7 @@ export function Modal({ title, onClose, children, footer, width }: {
       (ref.current?.querySelector<HTMLElement>('[autofocus], input, select, textarea') ?? ref.current)?.focus()
     }
     return () => { document.removeEventListener('keydown', key); previous?.focus?.() }
-  }, [onClose])
+  }, [])
 
   return createPortal(
     <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>

@@ -1,10 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, download, type Reference } from '../lib/api'
-import { ENTRY_TYPES, FIELD_LABELS, authorsShort, fieldsFor, matches, plain, suggestKey, typeLabel, yearOf } from '../lib/refs'
+import { authorsShort, matches, plain, typeLabel, yearOf } from '../lib/refs'
 import { PageShell } from '../components/PageShell'
+import { ReferenceForm, type Draft } from '../components/ReferenceForm'
 import { Confirm, Icon, Modal, toast, toastError } from '../components/ui'
 
-type Draft = { id?: string; key: string; type: string; fields: Record<string, string> }
 type Dialog = { kind: 'edit'; draft: Draft } | { kind: 'import' } | { kind: 'delete'; ref: Reference } | null
 
 /** The personal reference library: cite any entry from any document with @key — no .bib upload needed. */
@@ -41,7 +41,7 @@ export function References() {
         <input className="input" type="search" placeholder="Search references" aria-label="Search references" value={query} onChange={e => setQuery(e.target.value)} />
         <button className="btn" onClick={() => setDialog({ kind: 'import' })}><Icon name="upload" size={16} />Import</button>
         <button className="btn" onClick={exportAll} disabled={!refs?.length}><Icon name="download" size={16} />Export .bib</button>
-        <button className="btn btn-primary" onClick={() => setDialog({ kind: 'edit', draft: { key: '', type: 'article', fields: {} } })}><Icon name="plus" size={16} />Add reference</button>
+        <button className="btn btn-primary" onClick={() => setDialog({ kind: 'edit', draft: { key: '', type: 'online', fields: {} } })}><Icon name="plus" size={16} />Add reference</button>
       </div>
       <p className="hint" style={{ marginBottom: 16, maxWidth: 760 }}>
         References you keep here work in every document. Type <code>@key</code> for “Smith (2020)” or <code>[@key]</code> for “(Smith, 2020)”
@@ -52,7 +52,7 @@ export function References() {
         <div className="empty">
           <Icon name="book" size={44} />
           <h3>Your library is empty</h3>
-          <p>Add a reference by hand or from a DOI, or import a .bib file from Zotero, Mendeley or EndNote.</p>
+          <p>Add a reference from a link, a DOI or by hand, or import a .bib file from Zotero, Mendeley or EndNote.</p>
         </div>
       ) : (
         <div className="table-wrap">
@@ -79,100 +79,13 @@ export function References() {
       )}
       {refs && refs.length > 0 && <p className="hint" style={{ marginTop: 10, fontSize: 12 }}>{refs.length} {refs.length === 1 ? 'reference' : 'references'}</p>}
 
-      {dialog?.kind === 'edit' && <EditReference draft={dialog.draft} onClose={() => setDialog(null)} onSaved={load} />}
+      {dialog?.kind === 'edit' && <ReferenceForm draft={dialog.draft} library={refs ?? []} onClose={() => setDialog(null)} onSaved={load} />}
       {dialog?.kind === 'import' && <ImportReferences onClose={() => setDialog(null)} onDone={load} />}
       {dialog?.kind === 'delete' && (
         <Confirm title="Delete reference?" action="Delete" danger onClose={() => setDialog(null)} onConfirm={() => remove(dialog.ref)}
           message={<>Documents that cite <code>@{dialog.ref.key}</code> will show an error until the citation is removed or the reference is added again.</>} />
       )}
     </PageShell>
-  )
-}
-
-function EditReference({ draft, onClose, onSaved }: { draft: Draft; onClose: () => void; onSaved: () => void }) {
-  const [type, setType] = useState(draft.type)
-  const [key, setKey] = useState(draft.key)
-  const [fields, setFields] = useState(draft.fields)
-  const [keyTouched, setKeyTouched] = useState(!!draft.key)
-  const [doi, setDoi] = useState('')
-  const [looking, setLooking] = useState(false)
-  const [error, setError] = useState('')
-
-  const standard = fieldsFor(type)
-  // Fields that came from an import but are not part of this type's form are kept and shown below.
-  const extra = Object.keys(fields).filter(f => !standard.includes(f))
-  const set = (name: string, value: string) => setFields(f => ({ ...f, [name]: value }))
-  const shownKey = keyTouched ? key : suggestKey(fields)
-
-  const lookup = async () => {
-    setError('')
-    setLooking(true)
-    try {
-      const { entry } = await api<{ entry: Draft }>('/refs/lookup', { body: { doi } })
-      setType(ENTRY_TYPES.some(t => t.id === entry.type) ? entry.type : 'misc')
-      setFields(entry.fields)
-      if (!keyTouched) setKey('')
-    } catch (e) { setError((e as Error).message) } finally { setLooking(false) }
-  }
-
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-    try {
-      const body = { key: shownKey, type, fields }
-      if (draft.id) await api(`/refs/${draft.id}`, { method: 'PUT', body })
-      else await api('/refs', { body })
-      toast(draft.id ? 'Reference saved' : `Added — cite it with @${shownKey}`)
-      onSaved()
-      onClose()
-    } catch (err) { setError((err as Error).message) }
-  }
-
-  return (
-    <Modal title={draft.id ? 'Edit reference' : 'Add reference'} onClose={onClose} width={620}>
-      <form onSubmit={save}>
-        {!draft.id && (
-          <div className="row" style={{ marginBottom: 16 }}>
-            <div className="field" style={{ flex: 1 }}>
-              <label className="label" htmlFor="rf-doi">Fill in from a DOI</label>
-              <input id="rf-doi" className="input" value={doi} onChange={e => setDoi(e.target.value)} placeholder="10.1038/nature14539"
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (doi.trim()) lookup() } }} />
-            </div>
-            <button type="button" className="btn" style={{ height: 36 }} disabled={!doi.trim() || looking} onClick={lookup}>{looking ? 'Looking up…' : 'Look up'}</button>
-          </div>
-        )}
-        {error && <div className="form-error" role="alert">{error}</div>}
-
-        <div className="row" style={{ marginBottom: 14 }}>
-          <div className="field" style={{ flex: '1 1 180px' }}>
-            <label className="label" htmlFor="rf-type">Type</label>
-            <select id="rf-type" className="select" style={{ width: '100%', height: 36 }} value={ENTRY_TYPES.some(t => t.id === type) ? type : 'misc'} onChange={e => setType(e.target.value)}>
-              {ENTRY_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
-            </select>
-          </div>
-          <div className="field" style={{ flex: '1 1 180px' }}>
-            <label className="label" htmlFor="rf-key">Citation key</label>
-            <input id="rf-key" className="input mono" value={shownKey} onChange={e => { setKeyTouched(true); setKey(e.target.value.replace(/[^A-Za-z0-9_:-]/g, '')) }}
-              placeholder="Smith2020" maxLength={80} required spellCheck={false} />
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '0 14px' }}>
-          {[...standard, ...extra].map(name => (
-            <div key={name} className="field" style={name === 'title' || name === 'author' ? { gridColumn: '1 / -1' } : undefined}>
-              <label className="label" htmlFor={`rf-${name}`}>{FIELD_LABELS[name] ?? name}</label>
-              <input id={`rf-${name}`} className="input" value={fields[name] ?? ''} onChange={e => set(name, e.target.value)}
-                placeholder={name === 'author' || name === 'editor' ? 'Smith, Jane and Doe, John' : undefined} />
-            </div>
-          ))}
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
-          <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={!shownKey}>{draft.id ? 'Save' : 'Add reference'}</button>
-        </div>
-      </form>
-    </Modal>
   )
 }
 

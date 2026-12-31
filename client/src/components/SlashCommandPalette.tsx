@@ -1,4 +1,6 @@
 import React, { useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
+import { visibleArea } from '../lib/viewport'
 import { SLASH_COMMANDS, CATEGORY_LABELS, type SlashCommand } from '../lib/slashCommands'
 
 interface Props {
@@ -33,17 +35,20 @@ export function SlashCommandPalette({ open, x, y, commands, selectedIndex, onSel
     grouped.find(g => g.category === cmd.category)!.items.push(cmd)
   }
 
-  // Adjust position so panel doesn't clip off screen
+  // Below the cursor, or above it when there is more room there (e.g. over an on-screen keyboard)
   const panelWidth = 288
-  const panelMaxHeight = 320
   const adjustedX = Math.min(x, window.innerWidth - panelWidth - 8)
-  const adjustedY = y + panelMaxHeight > window.innerHeight
-    ? y - panelMaxHeight - 28
-    : y
+  const area = visibleArea()
+  const lineTop = y - 28
+  const below = area.bottom - 8 - y
+  const above = lineTop - area.top - 8
+  const flip = below < 320 && above > below
+  const panelMaxHeight = Math.min(320, flip ? above : below)
 
   let runningIndex = 0
 
-  return (
+  // Rendered outside the editor's panel, which would otherwise put it underneath the preview.
+  return createPortal(
     <>
       {/* Invisible backdrop to catch outside clicks */}
       <div
@@ -55,7 +60,7 @@ export function SlashCommandPalette({ open, x, y, commands, selectedIndex, onSel
         style={{
           position: 'fixed',
           left: adjustedX,
-          top: adjustedY,
+          ...(flip ? { bottom: document.documentElement.clientHeight - lineTop } : { top: y }),
           width: panelWidth,
           maxHeight: panelMaxHeight,
           zIndex: 100,
@@ -168,7 +173,8 @@ export function SlashCommandPalette({ open, x, y, commands, selectedIndex, onSel
           <Hint keys={['Esc']} label="close" />
         </div>
       </div>
-    </>
+    </>,
+    document.body,
   )
 }
 
