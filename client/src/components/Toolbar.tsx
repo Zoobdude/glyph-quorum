@@ -36,6 +36,7 @@ interface Props {
   onToggleTrackChanges: (on: boolean) => void
   spellCheckEnabled: boolean
   onToggleSpellCheck: (on: boolean) => void
+  onDictionary: () => void
   followCursor: boolean
   onToggleFollowCursor: (on: boolean) => void
   autoFormat: boolean
@@ -64,7 +65,7 @@ export function Toolbar(p: Props) {
 
   return (
     <header className="ed-top">
-      <Link to="/" className="brand" title="All documents" aria-label="Back to all documents"><Logo /></Link>
+      <Link to={doc.folderId ? `/?folder=${doc.folderId}` : '/'} className="brand" title="All documents" aria-label="Back to all documents"><Logo /></Link>
 
       <div className="ed-left">
         <input
@@ -109,6 +110,7 @@ export function Toolbar(p: Props) {
             <div className="menu-sep" />
             <MenuItem icon="edit" checked={p.trackChanges} onClick={() => p.onToggleTrackChanges(!p.trackChanges)}>Track changes (suggest edits)</MenuItem>
             <MenuItem icon="book" checked={p.spellCheckEnabled} onClick={() => p.onToggleSpellCheck(!p.spellCheckEnabled)}>Spell check</MenuItem>
+            <MenuItem icon="file" onClick={p.onDictionary}>Dictionary…</MenuItem>
             <MenuItem icon="eye" checked={p.followCursor} onClick={() => p.onToggleFollowCursor(!p.followCursor)}>Preview follows cursor</MenuItem>
             <div className="menu-sep" />
             <MenuItem icon="format" shortcut="Shift+Alt+F" onClick={p.onFormat}>Format document</MenuItem>

@@ -6,6 +6,8 @@ import { Preview } from '../components/Preview'
 import { Sidebar } from '../components/Sidebar'
 import { ShareDialog } from '../components/ShareDialog'
 import { VersionHistory } from '../components/VersionHistory'
+import { DictionaryDialog } from '../components/DictionaryDialog'
+import { PackageUpdates } from '../components/PackageUpdates'
 import { CitePicker } from '../components/CitePicker'
 import { isLinkOrDoi } from '../lib/refs'
 import { carryOffset } from '../lib/placements'
@@ -115,7 +117,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   const [viewMode, setViewMode] = useState<ViewMode>(() => (window.innerWidth < 900 ? 'editor' : 'split'))
   const [fontSize, setFontSize] = useState(14)
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen()
-  const [dialog, setDialog] = useState<'share' | 'trash' | 'cite' | 'template' | null>(null)
+  const [dialog, setDialog] = useState<'share' | 'trash' | 'cite' | 'template' | 'dictionary' | null>(null)
   /** The document as it was when its version history was opened, while that is showing. */
   const [history, setHistory] = useState<string | null>(null)
   const openHistory = useCallback(() => setHistory(editorRef.current?.getValue() ?? ''), [])
@@ -332,7 +334,6 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
     setCiteQuery(link)
     setDialog('cite')
   }, [])
-  const closeSidebar = useCallback(() => setSidebarOpen(false), [setSidebarOpen])
 
   const makeCopy = async () => {
     try {
@@ -388,6 +389,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
         onToggleTrackChanges={collab.setTrackChanges}
         spellCheckEnabled={collab.spellCheckEnabled}
         onToggleSpellCheck={collab.setSpellCheckEnabled}
+        onDictionary={() => setDialog('dictionary')}
         followCursor={followCursor}
         onToggleFollowCursor={setFollowCursor}
         autoFormat={autoFormat}
@@ -395,7 +397,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
         onFormat={formatDocument}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
-        sidebarCount={collab.comments.filter(c => !c.resolved).length + collab.changes.filter(c => c.status === 'pending').length}
+        sidebarCount={collab.comments.filter(c => !c.resolved).length + collab.changes.length}
       />
 
       {doc.trashedAt && (
@@ -427,6 +429,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
             onPasteImage={canEdit ? onPasteImage : undefined}
             onDropFiles={canEdit ? dropFiles : undefined}
           />
+          {canEdit && <PackageUpdates docId={doc.id} content={content} editorRef={editorRef} citationStyle={collab.citationStyle} useLibrary={collab.useLibrary} />}
           <div className="panel-foot">
             <button className="icon-btn" onClick={() => setFontSize(s => Math.max(10, s - 1))} aria-label="Smaller text">−</button>
             <button onClick={() => setFontSize(14)} title="Reset font size" style={{ fontSize: 12, color: 'var(--subtext)', background: 'none', border: 'none', minWidth: 44 }}>{fontSize}px</button>
@@ -464,7 +467,6 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
           onHistory={canEdit ? openHistory : undefined}
           content={content}
           open={sidebarOpen}
-          onClose={closeSidebar}
         />
       </div>
 
@@ -479,6 +481,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
           onSubmit={savePasted} onClose={closePasted} />
       )}
       {dialog === 'cite' && <CitePicker initialQuery={citeQuery} onClose={() => setDialog(null)} onInsert={insertText} />}
+      {dialog === 'dictionary' && <DictionaryDialog words={collab.dictionary} onAdd={collab.addToDictionary} onRemove={collab.removeFromDictionary} onClose={() => setDialog(null)} />}
       {dialog === 'template' && (
         <Prompt title="Save as template" label="Template name" initial={title} action="Save" onClose={() => setDialog(null)} onSubmit={saveAsTemplate} />
       )}

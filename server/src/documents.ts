@@ -15,13 +15,15 @@ export interface DocRow {
   updatedAt: number
   trashedAt: number | null
   template: boolean
+  /** Which of the owner's folders it is in. Only for the owner to know. */
+  folderId: string | null
 }
 
-type DocRecord = { id: string; ownerId: string; title: string; linkAccess: string; createdAt: bigint; updatedAt: bigint; trashedAt: bigint | null; template: boolean }
-const DOC_SELECT = { id: true, ownerId: true, title: true, linkAccess: true, createdAt: true, updatedAt: true, trashedAt: true, template: true } as const
+type DocRecord = { id: string; ownerId: string; title: string; linkAccess: string; createdAt: bigint; updatedAt: bigint; trashedAt: bigint | null; template: boolean; folderId: string | null }
+const DOC_SELECT = { id: true, ownerId: true, title: true, linkAccess: true, createdAt: true, updatedAt: true, trashedAt: true, template: true, folderId: true } as const
 const toDoc = (d: DocRecord): DocRow => ({
   id: d.id, ownerId: d.ownerId, title: d.title, linkAccess: d.linkAccess as LinkAccess,
-  createdAt: ms(d.createdAt), updatedAt: ms(d.updatedAt), trashedAt: msOrNull(d.trashedAt), template: d.template,
+  createdAt: ms(d.createdAt), updatedAt: ms(d.updatedAt), trashedAt: msOrNull(d.trashedAt), template: d.template, folderId: d.folderId,
 })
 
 export const MAX_TITLE = 120
@@ -61,7 +63,7 @@ type ListRecord = DocRecord & { owner: { name: string }; userData: { starred: bo
 function toListRow(u: string, d: ListRecord) {
   const mine = d.userData[0]
   const role: Role = d.ownerId === u ? 'owner' : d.members[0]?.role === 'editor' || d.linkAccess === 'editor' ? 'editor' : 'viewer'
-  return { ...toDoc(d), ownerName: d.owner.name, starred: !!mine?.starred, openedAt: msOrNull(mine?.openedAt), role }
+  return { ...toDoc(d), folderId: role === 'owner' ? d.folderId : null, ownerName: d.owner.name, starred: !!mine?.starred, openedAt: msOrNull(mine?.openedAt), role }
 }
 
 const own = (u: string): Prisma.DocumentWhereInput => ({ ownerId: u, trashedAt: null, draft: false, template: false })
@@ -81,10 +83,11 @@ export const isListView = (v: unknown): v is ListView => typeof v === 'string' &
 
 export async function listDocuments(u: string, view: ListView): Promise<ReturnType<typeof toListRow>[]> {
   const include = listInclude(u)
-  const list = (where: Prisma.DocumentWhereInput, orderBy: Prisma.DocumentOrderByWithRelationInput) =>
-    db.document.findMany({ where, orderBy, take: 500, include }).then(rows => rows.map(d => toListRow(u, d)))
+  const list = (where: Prisma.DocumentWhereInput, orderBy: Prisma.DocumentOrderByWithRelationInput, take = 500) =>
+    db.document.findMany({ where, orderBy, take, include }).then(rows => rows.map(d => toListRow(u, d)))
   switch (view) {
-    case 'mine': return list(own(u), { updatedAt: 'desc' })
+    // All folders at once, so that none looks empty because its documents are old.
+    case 'mine': return list(own(u), { updatedAt: 'desc' }, 5000)
     case 'shared': return list(shared(u), { updatedAt: 'desc' })
     case 'trash': return list({ ownerId: u, trashedAt: { not: null } }, { trashedAt: 'desc' })
     case 'templates': return list({ ownerId: u, template: true, draft: false, trashedAt: null }, { updatedAt: 'desc' })
@@ -113,13 +116,13 @@ function initialState(title: string, content: string): Buffer {
   return state
 }
 
-export interface NewDocOptions { draft?: boolean; template?: boolean }
+export interface NewDocOptions { draft?: boolean; template?: boolean; folderId?: string | null }
 
-export async function createDocument(ownerId: string, title: string, content = '', state?: Uint8Array, { draft = false, template = false }: NewDocOptions = {}): Promise<string> {
+export async function createDocument(ownerId: string, title: string, content = '', state?: Uint8Array, { draft = false, template = false, folderId = null }: NewDocOptions = {}): Promise<string> {
   const id = newId()
   const at = now()
   await db.document.create({
-    data: { id, ownerId, title, draft, template, createdAt: at, updatedAt: at, state: { create: { state: bytes(state ?? initialState(title, content)) } } },
+    data: { id, ownerId, title, draft, template, folderId, createdAt: at, updatedAt: at, state: { create: { state: bytes(state ?? initialState(title, content)) } } },
   })
   return id
 }
@@ -167,6 +170,9 @@ export async function renameDocument(docId: string, title: string): Promise<void
 export async function trashDocument(docId: string, trashed: boolean): Promise<void> {
   await db.document.update({ where: { id: docId }, data: { trashedAt: trashed ? now() : null } })
 }
+export async function moveDocument(docId: string, folderId: string | null): Promise<void> {
+  await db.document.update({ where: { id: docId }, data: { folderId } })
+}
 export async function setLinkAccess(docId: string, linkAccess: LinkAccess): Promise<void> {
   await db.document.update({ where: { id: docId }, data: { linkAccess } })
 }
@@ -192,6 +198,8 @@ export async function copyDocument(source: DocRow, ownerId: string, liveState: U
   const ydoc = new Y.Doc()
   const state = liveState ?? await loadState(source.id)
   if (state) Y.applyUpdate(ydoc, state)
+  // Next to the original, when that is one of their own
+  if (source.ownerId === ownerId && !options.template) options.folderId ??= source.folderId
   // A copy starts with a clean slate for review state.
   const settings = ydoc.getMap('settings')
   const fresh = new Y.Doc()

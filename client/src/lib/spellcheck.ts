@@ -68,6 +68,9 @@ function suggest(word: string): Promise<string[]> {
   return found
 }
 
+/** The words in a text, split the way spell check does. */
+export const wordsIn = (text: string): string[] => text.match(WORD_RE) ?? []
+
 function isCheckable(word: string): boolean {
   if (word.length < 2) return false
   if (/^[A-Z]+$/.test(word)) return false // acronyms (PDF, URL, ...)

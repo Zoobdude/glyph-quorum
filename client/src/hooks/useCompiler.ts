@@ -42,8 +42,10 @@ export function useCompiler(content: string, docId: string, citationStyle: Citat
         setError(null)
       } catch (e) {
         if (!alive.current) return
-        setError((e as ApiError).status === 422 ? (e as Error).message : `Could not compile: ${(e as Error).message}`)
-        if ((e as ApiError).status !== 422) break // server/network trouble: wait for the next edit instead of hammering
+        // 422: the document has errors. 503: too much to compile at the moment.
+        const answered = (e as ApiError).status === 422 || (e as ApiError).status === 503
+        setError(answered ? (e as Error).message : `Could not compile: ${(e as Error).message}`)
+        if (!answered) break // server/network trouble: wait for the next edit instead of hammering
       }
     } while (dirty.current)
     running.current = false

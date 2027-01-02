@@ -173,6 +173,11 @@ export function readPage(html: string, address: URL): PageReference {
     return name.includes(',') || !kinds.includes('Person') ? names(name) : [{ name, organisation: ORGANISATION.test(name) }]
   })
   const byline = () => {
+    // Marked up as RDFa, e.g. on the AWS blogs. Comments below an article name their authors the same way, in places of their own.
+    const people = root.querySelectorAll('[property="author"]')
+    const together = people.filter(el => el.parentNode === people[0].parentNode).slice(0, 50)
+      .flatMap(el => names(text(el.querySelector('[property="name"]') ?? el))).filter(usable)
+    if (together.length) return together
     for (const selector of ['[itemprop="author"] [itemprop="name"]', '[itemprop="author"]', '[rel="author"]', '.byline .author', '.author-name', '.author_name', '.entry-author', '.post-author', '.article-author', '.byline', '.author']) {
       const found = root.querySelectorAll(selector).slice(0, 3).map(text).filter(t => t && t.length < 80).flatMap(names).filter(usable)
       if (found.length) return selector === '.author' || selector === '.byline' ? found.slice(0, 1) : found

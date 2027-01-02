@@ -33,6 +33,7 @@ Everything can be changed afterwards under **Admin centre** in the account menu.
 
 **Documents**
 - **File manager**: My documents, Shared with me, Recent, Starred and Trash, with first-page previews, search, sorting, and grid or list layouts
+- **Folders**: sort your own documents into folders, and folders within folders, by dragging or with **Move to folder…**. They are private to you and change nothing about sharing. Deleting one keeps what is in it
 - **Templates**: Blank, Article, Report, Letter or Meeting notes, or import existing `.typ` files (drag and drop works)
 - **Version history**: every stretch of editing is saved as a version. See what each one changed or the pages it made, name the important ones, copy them, or restore one, which can itself be undone. For editors only. Older versions are thinned out to one an hour after two days and one a day after two months; named ones are kept. Images are not part of versions
 
@@ -41,11 +42,12 @@ Everything can be changed afterwards under **Admin centre** in the account menu.
 - **Sharing**: add people by email as *Editor* or *Viewer*, or turn on link sharing for anyone signed in. Changes to access apply immediately
 - **Live editing**: see every collaborator's cursor in real time
 - **Comments and Track Changes**: inline comments, and suggested edits that can be accepted or rejected
-- **Spell check**: in UK (the default), US, Australian or Canadian English, chosen per user in Account settings, with a per-document shared dictionary
+- **Spell check**: in UK (the default), US, Australian or Canadian English, chosen per user in Account settings, with a dictionary for each document, shared by everyone who edits it (**Tools → Dictionary**)
 - **Admin centre**: manage users, create invite links, choose who can sign up, and review an activity log
 
 **Writing**
 - **Live preview**: compiles on the server as you type; click anywhere in the preview to jump to that place in the source, and the preview follows the part you are editing (**Tools → Preview follows cursor**)
+- **Package updates**: opening a document that imports [Typst Universe](https://typst.app/universe) packages checks in the background for newer versions. They are tried out before the document is changed, and only when you ask. The server fetches the package list itself, so which packages you use is not shared
 - **Files**: upload images and `.bib` files, paste images straight into the editor, and rename files with references in the source updated for you
 - **Reference library**: a personal library you can cite from any document
 - **Citations**: any of Typst's built-in bibliography styles (Harvard by default), chosen per document

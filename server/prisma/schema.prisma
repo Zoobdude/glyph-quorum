@@ -41,6 +41,7 @@ model User {
   invites     Invite[]
   refs        Ref[]
   tokens      AccessToken[]
+  folders     Folder[]
 
   @@map("users")
 }
@@ -82,7 +83,10 @@ model Document {
   draft      Boolean @default(false)
   /// One of the owner's own templates, listed apart from their documents.
   template   Boolean @default(false)
+  /// Which of the owner's folders it is in.
+  folderId   String? @map("folder_id")
   owner      User    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  folder     Folder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
 
   state    DocState?
   thumb    DocThumb?
@@ -91,7 +95,26 @@ model Document {
   versions DocVersion[]
 
   @@index([ownerId, updatedAt], map: "documents_owner")
+  @@index([folderId], map: "documents_folder")
   @@map("documents")
+}
+
+/// Each user's folders for their own documents. Private to them: folders have no bearing on access.
+model Folder {
+  id        String  @id
+  ownerId   String  @map("owner_id")
+  /// The folder it is in, if any.
+  parentId  String? @map("parent_id")
+  name      String
+  createdAt BigInt  @map("created_at")
+  owner     User    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  parent    Folder? @relation("FolderParent", fields: [parentId], references: [id], onDelete: SetNull)
+
+  children  Folder[]   @relation("FolderParent")
+  documents Document[]
+
+  @@index([ownerId], map: "folders_owner")
+  @@map("folders")
 }
 
 /// Blobs live in their own tables so listing queries never touch them.

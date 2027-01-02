@@ -1,4 +1,4 @@
-import { spawn, execSync, type ChildProcess } from 'child_process'
+import { spawn, execFile, execSync, type ChildProcess } from 'child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFile } from 'fs'
 import { join } from 'path'
 import { createHash } from 'crypto'
@@ -38,6 +38,11 @@ function findTypstBin(): string {
 }
 
 const TYPST_BIN = findTypstBin()
+
+/** The version of Typst on this server, e.g. "0.15.1"; null if it does not say. */
+export const typstVersion = (): Promise<string | null> => new Promise(resolve => {
+  execFile(TYPST_BIN, ['--version'], { timeout: 10_000, env: { PATH: process.env.PATH } as NodeJS.ProcessEnv }, (err, out) => resolve(err ? null : /\d+\.\d+\.\d+/.exec(out)?.[0] ?? null))
+})
 
 /** Returns the assets directory for a document (created on demand). */
 export function getAssetsDir(docId: string): string {

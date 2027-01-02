@@ -18,6 +18,8 @@ export interface DocMeta {
   trashedAt: number | null
   /** One of the owner's own templates. */
   template: boolean
+  /** Which of my folders it is in. Always null for other people's documents. */
+  folderId: string | null
   openedAt?: number | null
 }
 

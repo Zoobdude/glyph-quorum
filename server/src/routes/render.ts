@@ -26,7 +26,7 @@ async function toCompile(req: Request, { doc, role }: { doc: DocRow; role: Role 
 
 router.post('/docs/:id/compile', rateLimit('compile', 90, 60_000, byUser), h(async (req, res) => {
   const result = await compileTypst(await toCompile(req, await access(req)))
-  if (!result.ok) { res.status(422).json({ error: result.error }); return }
+  if (!result.ok) { res.status(result.error === BUSY ? 503 : 422).json({ error: result.error }); return }
   res.type('application/pdf').send(result.data)
 }))
 

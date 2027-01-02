@@ -223,10 +223,9 @@ function buildServer(user: User, tokenName: string): McpServer {
       document_id: docId,
       edits: z.array(editSchema).min(1).max(200).optional().describe('Replacements, each matched against the document as it is now.'),
       content: z.string().optional().describe('The complete new document, for a full rewrite. Only the parts that differ are changed.'),
-      summary: z.string().max(200).describe('What you changed, in a few words, for the document history.'),
     },
     annotations: { destructiveHint: true, idempotentHint: false },
-  }, ({ document_id, edits, content, summary }) => run(async () => {
+  }, ({ document_id, edits, content }) => run(async () => {
     if ((edits === undefined) === (content === undefined)) throw new ToolError('Give either edits or content, not both.')
     const { doc } = await open(document_id, 'editor')
     let plan: PlannedEdit[] = []
@@ -241,13 +240,6 @@ function buildServer(user: User, tokenName: string): McpServer {
         if (p.remove) yText.delete(p.index, p.remove.length)
         if (p.insert) yText.insert(p.index, p.insert)
       }
-      if (!plan.length) return
-      const inserted = plan.map(p => p.insert).join(' ')
-      const removed = plan.reduce((n, p) => n + p.remove.length, 0)
-      ydoc.getArray<Change>('changes').push([{
-        id: newId(), author: agent, authorColor: AI_COLOR, timestamp: Date.now(), origin: 'mcp', note: summary,
-        summary: [inserted && summarise('+', inserted), removed && `-${removed} chars`].filter(Boolean).join('  '),
-      }])
     })
     return plan.length ? `Made ${plan.length} edit(s).` : 'Nothing changed: the new text matched the existing text.'
   }))
