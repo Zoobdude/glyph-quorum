@@ -366,6 +366,15 @@ code { font-family: var(--mono); }
 .panel { flex: 1; display: flex; min-width: 0; overflow: hidden; isolation: isolate; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
 .panel-foot { display: flex; align-items: center; justify-content: center; gap: 6px; height: 34px; flex-shrink: 0; border-top: 1px solid var(--line); background: var(--surface-2); font-size: 12px; color: var(--subtext); }
 .panel-foot .icon-btn { width: 24px; height: 24px; border-radius: 6px; font-size: 15px; }
+.dictionary { max-height: min(320px, 40vh); margin: 14px 0 0; padding: 0; overflow-y: auto; list-style: none; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.dictionary li { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 12px; font-size: 14px; }
+.dictionary li + li { border-top: 1px solid var(--line); }
+.dictionary li .truncate { flex: 1; min-width: 0; }
+/* At the bottom, so that it does not push down the text someone is already working on. */
+.updates-bar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 5px 6px 5px 12px; font-size: 12px; color: var(--subtext); background: var(--accent-soft); border-top: 1px solid var(--line); }
+.updates-bar .truncate { flex: 1; min-width: 0; }
+.updates-bar .btn { height: 26px; font-size: 12px; }
+.updates-error { max-height: 160px; margin-top: 6px; padding: 8px 10px; overflow: auto; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--danger); background: var(--danger-bg); border-radius: var(--radius-sm); }
 .editor-panel:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .preview-scroll { flex: 1; overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y; background: var(--canvas); padding: 14px 0; }
 .preview-page { margin: 0 auto 14px; background: #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, .12), 0 4px 14px rgba(15, 23, 42, .08); }
@@ -386,8 +395,6 @@ code { font-family: var(--mono); }
 @media (max-width: 900px)  { .ed-body { padding: 6px; gap: 6px; } .ed-title { max-width: 160px; } }
 
 .sidebar { flex: none; width: var(--sidebar-w); flex-direction: column; }
-.side-head { display: flex; align-items: center; flex-shrink: 0; border-bottom: 1px solid var(--line); }
-.side-head .icon-btn { margin: 0 4px; }
 .side-toggle { position: relative; }
 .side-toggle.on { color: var(--accent); }
 .side-toggle-count { position: absolute; top: -3px; right: -5px; min-width: 16px; padding: 0 4px; font-size: 10px; font-weight: 600; line-height: 16px; text-align: center; color: var(--surface); background: var(--accent); border-radius: 8px; }
@@ -583,7 +590,8 @@ a.btn:hover { text-decoration: none; }
 
 /* ── Sidebar: tabs, references panel, draggable files ────────────────────── */
 
-.side-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* The tabs scroll if they do not fit. */
+.side-tabs { display: flex; flex-shrink: 0; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--line); }
 .side-tabs::-webkit-scrollbar { display: none; }
 .side-count { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 4px; font-size: 10px; line-height: 15px; text-align: center; color: var(--subtext); background: var(--track); border-radius: 8px; }
 .side-tabs [aria-selected="true"] .side-count { color: var(--accent); background: var(--accent-soft); }

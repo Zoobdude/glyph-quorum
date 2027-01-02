@@ -4,49 +4,42 @@ import type { Change } from '../hooks/useCollab'
 interface Props {
   changes: Change[]
   trackChanges: boolean
+  canEdit: boolean
   onAccept: (id: string) => void
   onReject: (id: string) => void
   onNavigate: (change: Change) => void
 }
 
-export function ChangesList({ changes, trackChanges, onAccept, onReject, onNavigate }: Props) {
-  const pending = changes.filter(c => c.status === 'pending')
-  const rest = changes.filter(c => c.status !== 'pending')
-
+export function ChangesList({ changes, trackChanges, canEdit, onAccept, onReject, onNavigate }: Props) {
   if (changes.length === 0) {
     return (
       <p style={{ padding: 16, textAlign: 'center', color: 'var(--overlay)', fontSize: 12 }}>
-        {trackChanges ? 'No suggestions yet. Start typing to record tracked edits.' : 'No changes yet. Start typing to record history.'}
+        {trackChanges ? 'No suggestions yet. What you type is added here.' : canEdit ? 'No suggestions. Turn on Track changes in the Tools menu to suggest edits.' : 'No suggestions'}
       </p>
     )
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
-      {pending.length > 1 && (
+      {canEdit && changes.length > 1 && (
         <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-          <button onClick={() => pending.forEach(c => onAccept(c.id))} style={bulkBtnStyle('var(--green)')}>
-            Accept all ({pending.length})
+          <button onClick={() => changes.forEach(c => onAccept(c.id))} style={bulkBtnStyle('var(--green)')}>
+            Accept all ({changes.length})
           </button>
-          <button onClick={() => pending.forEach(c => onReject(c.id))} style={bulkBtnStyle('var(--red)')}>
+          <button onClick={() => changes.forEach(c => onReject(c.id))} style={bulkBtnStyle('var(--red)')}>
             Reject all
           </button>
         </div>
       )}
 
-      {pending.map(change => <ChangeRow key={change.id} change={change} onAccept={onAccept} onReject={onReject} onNavigate={onNavigate} />)}
-
-      {pending.length > 0 && rest.length > 0 && (
-        <div style={{ height: 1, background: 'var(--line)', margin: '4px 0 8px' }} />
-      )}
-
-      {rest.map(change => <ChangeRow key={change.id} change={change} onAccept={onAccept} onReject={onReject} onNavigate={onNavigate} />)}
+      {changes.map(change => <ChangeRow key={change.id} change={change} canEdit={canEdit} onAccept={onAccept} onReject={onReject} onNavigate={onNavigate} />)}
     </div>
   )
 }
 
-function ChangeRow({ change, onAccept, onReject, onNavigate }: {
+function ChangeRow({ change, canEdit, onAccept, onReject, onNavigate }: {
   change: Change
+  canEdit: boolean
   onAccept: (id: string) => void
   onReject: (id: string) => void
   onNavigate: (change: Change) => void
@@ -54,8 +47,7 @@ function ChangeRow({ change, onAccept, onReject, onNavigate }: {
   const timeStr = new Date(change.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   const isInsert = change.kind === 'insert' || change.summary.startsWith('+')
   const isDelete = change.kind === 'delete' || change.summary.startsWith('-')
-  const pending = change.status === 'pending'
-  const navigable = pending && change.startOffset !== undefined
+  const navigable = change.startOffset !== undefined
 
   return (
     <div
@@ -64,10 +56,9 @@ function ChangeRow({ change, onAccept, onReject, onNavigate }: {
         padding: '9px 10px',
         marginBottom: 6,
         borderRadius: 'var(--radius-sm)',
-        background: pending ? 'var(--surface)' : 'var(--hover)',
+        background: 'var(--surface)',
         border: '1px solid var(--line)',
         borderLeft: `3px solid ${change.authorColor}`,
-        opacity: pending ? 1 : 0.6,
         animation: 'fadeIn .12s ease',
         cursor: navigable ? 'pointer' : 'default',
       }}
@@ -90,21 +81,14 @@ function ChangeRow({ change, onAccept, onReject, onNavigate }: {
       </code>
       {change.note && <div style={{ fontSize: 11, color: 'var(--subtext)', marginTop: 4 }}>{change.note}</div>}
 
-      {pending && (
-        <div style={{ display: 'flex', gap: 6, marginTop: 7 }}>
-          <button onClick={e => { e.stopPropagation(); onAccept(change.id) }} style={rowBtnStyle('var(--green)')}>
-            ✓ Accept
-          </button>
-          <button onClick={e => { e.stopPropagation(); onReject(change.id) }} style={rowBtnStyle('var(--red)')}>
-            ✕ Reject
-          </button>
-        </div>
-      )}
-      {!pending && change.status && (
-        <span style={{ fontSize: 10, color: change.status === 'accepted' ? 'var(--green)' : 'var(--red)', fontWeight: 500 }}>
-          {change.status === 'accepted' ? '✓ Accepted' : '✕ Rejected'}
-        </span>
-      )}
+      {canEdit && <div style={{ display: 'flex', gap: 6, marginTop: 7 }}>
+        <button onClick={e => { e.stopPropagation(); onAccept(change.id) }} style={rowBtnStyle('var(--green)')}>
+          ✓ Accept
+        </button>
+        <button onClick={e => { e.stopPropagation(); onReject(change.id) }} style={rowBtnStyle('var(--red)')}>
+          ✕ Reject
+        </button>
+      </div>}
     </div>
   )
 }

@@ -22,6 +22,7 @@ export interface Comment {
   resolved: boolean
 }
 
+/** A suggested edit, made while Track Changes was on, waiting to be accepted or rejected. */
 export interface Change {
   id: string
   author: string
@@ -29,8 +30,8 @@ export interface Change {
   summary: string   // short description of what changed
   timestamp: number
   origin: string    // 'local' | clientId
-  /** Present only for changes recorded while Track Changes was on. */
   kind?: 'insert' | 'delete'
+  /** Always 'pending' now. Older documents can hold others, and entries of a log of every edit, which has none. */
   status?: 'pending' | 'accepted' | 'rejected'
   /** Why the change was made, when its author gave a reason (e.g. an AI assistant's suggestion). */
   note?: string
@@ -68,6 +69,8 @@ function safeChanges(list: Change[]): Change[] {
 const TRACK_CHANGES_KEY = 'folio-track-changes'
 const SPELL_CHECK_KEY = 'folio-spell-check'
 const MERGE_WINDOW_MS = 2000
+/** Most suggestions shown at once: an AI assistant can make 200 in one go, each up to two entries. */
+const MAX_SUGGESTIONS = 500
 
 function relPos(yText: Y.Text, index: number) {
   return Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(yText, index))
@@ -169,25 +172,21 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
     // dictionary" applies for everyone in the room.
     const yDictionary = doc.getArray<string>('dictionary')
     yDictionaryRef.current = yDictionary
-    const syncDictionary = () => setDictionary(yDictionary.toArray())
+    const syncDictionary = () => setDictionary(yDictionary.toArray().filter(w => typeof w === 'string'))
     yDictionary.observe(syncDictionary)
 
-    // Changes log (append-only, capped at 100). Re-synced whenever the log
-    // changes OR the document text changes, since pending entries' positions
-    // are anchored with Yjs relative positions that need re-resolving as the
-    // document is edited.
+    // Suggestions. Re-synced whenever they change OR the document text changes,
+    // since their positions are anchored with Yjs relative positions that need
+    // re-resolving as the document is edited.
     const yChanges = doc.getArray<Change>('changes')
     yChangesRef.current = yChanges
     const syncChanges = () => {
-      const list = safeChanges(yChanges.toArray().slice(-100)).reverse().map(c => {
-        if (c.status !== 'pending') return c
-        return {
-          ...c,
-          startOffset: resolveOffset(doc, c.relStart),
-          endOffset: resolveOffset(doc, c.relEnd ?? c.relStart),
-        }
-      })
-      setChanges(list)
+      const pending = yChanges.toArray().filter(c => c?.status === 'pending').slice(-MAX_SUGGESTIONS)
+      setChanges(safeChanges(pending).reverse().map(c => ({
+        ...c,
+        startOffset: resolveOffset(doc, c.relStart),
+        endOffset: resolveOffset(doc, c.relEnd ?? c.relStart),
+      })))
     }
     yChanges.observe(syncChanges)
 
@@ -205,32 +204,6 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
 
     const yText = doc.getText('content')
     let prevText = yText.toString()
-
-    // Plain history log (used when Track Changes is off).
-    // Debounce so rapid keystrokes are consolidated into one entry.
-    let insertBuf = ''
-    let deleteBuf = 0
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null
-
-    const flushChange = () => {
-      debounceTimer = null
-      const parts: string[] = []
-      if (insertBuf) parts.push(`+${insertBuf.slice(0, 80).replace(/\n/g, '↵')}`)
-      if (deleteBuf) parts.push(`-${deleteBuf} chars`)
-      const summary = parts.join('  ')
-      insertBuf = ''
-      deleteBuf = 0
-      if (!summary) return
-      const entry: Change = {
-        id: Math.random().toString(36).slice(2),
-        author: userName,
-        authorColor: userColor,
-        summary,
-        timestamp: Date.now(),
-        origin: 'local',
-      }
-      yChanges.push([entry])
-    }
 
     // Track Changes: pending insert/delete suggestions, anchored with Yjs
     // relative positions so they stay correct as the document is edited.
@@ -331,14 +304,12 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
         if (op.retain) { oldIdx += op.retain; newIdx += op.retain }
         else if (op.insert) {
           const str = String(op.insert)
-          insertBuf += str
           if (trackChangesRef.current) recordInsert(newIdx, str)
           from = Math.min(from, newIdx)
           newIdx += str.length
           to = Math.max(to, newIdx)
         } else if (op.delete) {
           const removed = prevText.slice(oldIdx, oldIdx + op.delete)
-          deleteBuf += op.delete
           if (trackChangesRef.current) recordDelete(newIdx, removed)
           oldIdx += op.delete
           from = Math.min(from, newIdx)
@@ -347,14 +318,9 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
       }
       if (to >= 0) localEditListenersRef.current.forEach(fn => fn(from, to))
       prevText = yText.toString()
-      if (!trackChangesRef.current) {
-        if (debounceTimer !== null) clearTimeout(debounceTimer)
-        debounceTimer = setTimeout(flushChange, 1500)
-      }
     })
 
     return () => {
-      if (debounceTimer !== null) clearTimeout(debounceTimer)
       awareness.off('update', updateUsers)
       yComments.unobserve(syncComments)
       yChanges.unobserve(syncChanges)
@@ -418,17 +384,24 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
     arr.push([normalized])
   }, [])
 
-  /** Finalize a pending suggestion: the edit already happened, so just mark it resolved. */
+  const removeFromDictionary = useCallback((word: string) => {
+    const arr = yDictionaryRef.current
+    if (!arr) return
+    // It can be there more than once, when two people added it at the same time.
+    docRef.current?.transact(() => {
+      const all = arr.toArray()
+      for (let i = all.length - 1; i >= 0; i--) if (all[i] === word) arr.delete(i, 1)
+    })
+  }, [])
+
+  /** Finalize a pending suggestion: the edit already happened, so it only leaves the list. */
   const acceptChange = useCallback((id: string) => {
     const doc = docRef.current
     const arr = yChangesRef.current
     if (!doc || !arr) return
     const idx = arr.toArray().findIndex(c => c.id === id)
     if (idx < 0) return
-    const updated: Change = { ...arr.get(idx), status: 'accepted' }
-    suppressTrackingRef.current = true
-    doc.transact(() => { arr.delete(idx, 1); arr.insert(idx, [updated]) })
-    suppressTrackingRef.current = false
+    arr.delete(idx, 1)
   }, [])
 
   /** Undo a pending suggestion: remove a suggested insertion, or restore a suggested deletion. */
@@ -451,9 +424,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
         const start = resolveOffset(doc, change.relStart)
         if (start !== undefined) yText.insert(start, change.text)
       }
-      const updated: Change = { ...change, status: 'rejected' }
       arr.delete(idx, 1)
-      arr.insert(idx, [updated])
     })
     suppressTrackingRef.current = false
   }, [])
@@ -495,6 +466,7 @@ export function useCollab(roomId: string, userName: string, userColor: string, {
     acceptChange,
     rejectChange,
     addToDictionary,
+    removeFromDictionary,
     citationStyle,
     setCitationStyle,
   }

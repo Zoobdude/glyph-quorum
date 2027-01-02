@@ -293,7 +293,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
       styleEl.id = 'folio-change-styles'
       document.head.appendChild(styleEl)
     }
-    const pending = changes.filter(c => c.status === 'pending' && c.startOffset !== undefined && c.endOffset !== undefined)
+    const pending = changes.filter(c => c.startOffset !== undefined && c.endOffset !== undefined)
     styleEl.textContent = pending
       .map(c => `.qch-${c.id} { ${c.kind === 'insert'
         ? `background-color: ${c.authorColor}22; border-bottom: 2px solid ${c.authorColor};`

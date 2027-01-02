@@ -10,6 +10,7 @@ import { render } from './render.js'
 import { assets } from './assets.js'
 import { versions } from './versions.js'
 import { references } from './references.js'
+import { packages } from './packages.js'
 
 /**
  * The JSON API, mounted at /api.
@@ -23,6 +24,7 @@ import { references } from './references.js'
  *   assets     /docs/:id/assets              uploaded files
  *   versions   /docs/:id/versions            history and restore
  *   references /refs                         personal reference library
+ *   packages   /packages/latest              newest versions of Typst packages
  */
 export const api = Router()
 
@@ -37,6 +39,6 @@ api.use(setup, accounts)
 
 // …everything registered below this line requires a signed-in user.
 api.use(requireUser)
-api.use(documents, sharing, render, assets, versions, references, admin)
+api.use(documents, sharing, render, assets, versions, references, packages, admin)
 
 api.use((_req, res) => { res.status(404).json({ error: 'Not found' }) })

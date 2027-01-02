@@ -38,10 +38,9 @@ interface Props {
   onHistory?: () => void
   content: string
   open: boolean
-  onClose: () => void
 }
 
-export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, users, ownName, ownColor, docId, editorRef, onAddComment, onResolveComment, onAcceptChange, onRejectChange, citationStyle, onCitationStyleChange, canEdit, assetStore, onAssetsChanged, useLibrary, onUseLibraryChange, onCite, onHistory, content, open, onClose }: Props) {
+export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, users, ownName, ownColor, docId, editorRef, onAddComment, onResolveComment, onAcceptChange, onRejectChange, citationStyle, onCitationStyleChange, canEdit, assetStore, onAssetsChanged, useLibrary, onUseLibraryChange, onCite, onHistory, content, open }: Props) {
   const [tab, setTab] = useState<Tab>('comments')
   const [draft, setDraft] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -88,7 +87,6 @@ export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, 
 
   const activeComments = comments.filter(c => !c.resolved)
   const resolvedComments = comments.filter(c => c.resolved)
-  const pendingChanges = changes.filter(c => c.status === 'pending')
 
   const navigateToChange = (change: Change) => {
     const ed = editorRef.current
@@ -102,7 +100,7 @@ export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, 
 
   const tabs: { id: Tab; label: string; title?: string; count?: number }[] = [
     { id: 'comments', label: 'Comments', count: activeComments.length },
-    { id: 'changes',  label: 'Changes', count: pendingChanges.length },
+    { id: 'changes',  label: 'Changes', count: changes.length },
     { id: 'refs',     label: 'Refs', title: 'References and citation style' },
     { id: 'assets',   label: 'Files' },
     { id: 'users',    label: 'People', count: users.length + 1 },
@@ -113,9 +111,7 @@ export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, 
 
   return (
     <div className="panel sidebar">
-      {/* The tabs scroll if they do not fit; the button to hide the sidebar always stays in reach. */}
-      <div className="side-head">
-        <div className="side-tabs" role="tablist">
+      <div className="side-tabs" role="tablist">
         {tabs.map(t => (
           <button
             key={t.id}
@@ -124,7 +120,7 @@ export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, 
             title={t.title}
             onClick={() => setTab(t.id)}
             style={{
-              padding: '11px 7px',
+              padding: '11px 5px',
               fontSize: 12,
               fontWeight: 600,
               whiteSpace: 'nowrap',
@@ -141,8 +137,6 @@ export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, 
             {!!t.count && <span className="side-count">{t.count}</span>}
           </button>
         ))}
-        </div>
-        <button className="icon-btn" onClick={onClose} title="Hide sidebar" aria-label="Hide sidebar"><Icon name="sidebar" /></button>
       </div>
 
       {/* Content */}
@@ -237,6 +231,7 @@ export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, 
             <ChangesList
               changes={changes}
               trackChanges={trackChanges}
+              canEdit={canEdit}
               onAccept={onAcceptChange}
               onReject={onRejectChange}
               onNavigate={navigateToChange}

@@ -12,6 +12,18 @@ interface ConnectionContext { user?: User; role?: Role; agent?: boolean }
 /** Open documents already known not to be drafts, so typing does not query the database. */
 const kept = new WeakSet<Y.Doc>()
 
+/**
+ * Earlier releases kept a log of every edit among the suggestions, and suggestions after they were
+ * dealt with. Version history replaced it, and it quotes text that viewers may not be meant to see.
+ */
+function removeOldLog(doc: Y.Doc): void {
+  const suggestions = doc.getArray<{ status?: string } | null>('changes')
+  doc.transact(() => {
+    const all = suggestions.toArray()
+    for (let i = all.length - 1; i >= 0; i--) if (all[i]?.status !== 'pending') suggestions.delete(i, 1)
+  })
+}
+
 export const hocuspocus = new Hocuspocus<ConnectionContext>({
   // Persist shortly after edits settle, and at least every 8s during continuous typing.
   debounce: 1500,
@@ -35,6 +47,7 @@ export const hocuspocus = new Hocuspocus<ConnectionContext>({
       try { Y.applyUpdate(document, state) }
       catch (e) { console.warn(`[folio] failed to load document ${documentName}:`, e) }
     }
+    removeOldLog(document)
     trackDocument(document, await changedAt(documentName))
     return document
   },
