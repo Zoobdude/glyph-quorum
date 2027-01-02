@@ -13,7 +13,7 @@ import { isLinkOrDoi } from '../lib/refs'
 import { carryOffset } from '../lib/placements'
 import { usePreviewFollow, usePreviewFollowSetting } from '../hooks/usePreviewFollow'
 import { AssetNameDialog } from '../components/AssetNameDialog'
-import { imageMarkup, isImageName, splitExtension } from '../lib/assetDrag'
+import { insertImages, isImageName, splitExtension } from '../lib/assetDrag'
 import * as monaco from 'monaco-editor'
 import { Confirm, Prompt, toast, toastError } from '../components/ui'
 import { useCollab } from '../hooks/useCollab'
@@ -150,11 +150,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
     const stored = await assetStore.create(pasted.file, name)
     const ed = editorRef.current
     const range = pasted.where.getRange(0)
-    if (ed && range) {
-      ed.pushUndoStop()
-      ed.executeEdits('paste-image', [{ range, text: imageMarkup(stored), forceMoveMarkers: true }])
-      ed.pushUndoStop()
-    }
+    if (ed && range) insertImages(ed, range, [stored])
     recompile()
   }, [pasted, assetStore, recompile])
 
@@ -249,14 +245,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
     } catch (e) { toastError(e) }
     const range = where.getRange(0)
     where.clear()
-    if (stored.length && range) {
-      const text = stored.map(imageMarkup).join('\n')
-      ed.pushUndoStop()
-      ed.executeEdits('drop-image', [{ range, text, forceMoveMarkers: true }])
-      ed.pushUndoStop()
-      ed.setPosition(ed.getModel()!.modifyPosition(range.getStartPosition(), text.length))
-      ed.focus()
-    }
+    if (range) insertImages(ed, range, stored)
     if (stored.length) recompile()
   }, [canEdit, importFiles, assetStore, recompile])
 

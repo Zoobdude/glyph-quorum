@@ -8,7 +8,7 @@ import { buildMonacoTheme } from '../lib/tokenColors'
 import { useTheme } from '../lib/theme'
 import { filterCommands, type SlashCommand } from '../lib/slashCommands'
 import { SlashCommandPalette } from './SlashCommandPalette'
-import { ASSET_DRAG_TYPE, imageMarkup } from '../lib/assetDrag'
+import { ASSET_DRAG_TYPE, insertImages } from '../lib/assetDrag'
 import { registerTypstFormatter } from '../lib/formatter'
 import type { Comment, Change } from '../hooks/useCollab'
 import { findSpellIssues, registerSpellCodeActions, setSpellLanguage, updateSpellController, type SpellIssue } from '../lib/spellcheck'
@@ -393,7 +393,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     return () => el.removeEventListener('paste', paste, true)
   }, [])
 
-  // Images dragged from the Files tab: insert #image(...) where they are dropped.
+  // Images dragged from the Files tab: insert them as figures where they are dropped.
   // Files dragged in from the desktop: hand them to the page to upload and insert at the drop point.
   // Text and links dragged in from elsewhere: insert them as they are.
   // Handled in the capture phase so Monaco's own drop handling never sees these drags.
@@ -453,12 +453,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
       }
       const name = e.dataTransfer!.getData(ASSET_DRAG_TYPE)
       if (!name) return
-      const text = imageMarkup(name)
-      ed.pushUndoStop()
-      ed.executeEdits('drop-asset', [{ range: new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column), text, forceMoveMarkers: true }])
-      ed.pushUndoStop()
-      ed.setPosition({ lineNumber: pos.lineNumber, column: pos.column + text.length })
-      ed.focus()
+      insertImages(ed, monaco.Range.fromPositions(pos), [name])
     }
     el.addEventListener('dragover', over, true)
     el.addEventListener('dragleave', leave, true)
