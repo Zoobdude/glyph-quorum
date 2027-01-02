@@ -58,6 +58,19 @@ interface Props {
   onDropFiles?: (files: File[], position: monaco.IPosition) => void
 }
 
+/** The links in copied or dragged data. Lines that start with # are comments. */
+const linksIn = (data: DataTransfer): string =>
+  data.getData('text/uri-list').split(/\r?\n/).filter(l => l && !l.startsWith('#')).join(' ')
+
+/** Put text, exactly as it is, in place of each range, and the cursors after it. */
+function insertPlain(ed: monaco.editor.ICodeEditor, ranges: monaco.Range[], text: string): void {
+  if (!text || !ranges.length) return
+  ed.pushUndoStop()
+  ed.executeEdits('insert-plain', ranges.map(range => ({ range, text, forceMoveMarkers: true })),
+    undone => undone.map(({ range }) => monaco.Selection.fromPositions(monaco.Range.getEndPosition(range))))
+  ed.pushUndoStop()
+}
+
 export const Editor = memo(function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, spellLanguage, dictionary, onAddToDictionary, readOnly = false, onCite, onPasteImage, onDropFiles }: Props) {
   const editorRef      = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const themeName      = useTheme().theme === 'dark' ? 'folio-typst-dark' : 'folio-typst'
@@ -358,6 +371,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
   useEffect(() => () => { if (spellTimerRef.current) clearTimeout(spellTimerRef.current) }, [])
 
   // Pasted images (screenshots, copied pictures): hand them to the page to name and upload.
+  // Links copied as nothing but a link, without plain text, which Monaco's ordinary paste would ignore.
   // Capture phase, so Monaco never sees the paste and inserts nothing itself.
   const onPasteImageRef = useRef(onPasteImage)
   onPasteImageRef.current = onPasteImage
@@ -366,12 +380,14 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     if (!el) return
     const paste = (e: ClipboardEvent) => {
       const ed = editorRef.current
-      if (!onPasteImageRef.current || !ed || ed.getOption(monaco.editor.EditorOption.readOnly)) return
-      const file = Array.from(e.clipboardData?.files ?? []).find(f => /^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(f.type))
-      if (!file) return
+      if (!ed || !e.clipboardData || ed.getOption(monaco.editor.EditorOption.readOnly)) return
+      const file = onPasteImageRef.current && Array.from(e.clipboardData.files).find(f => /^image\/(png|jpeg|gif|webp|svg\+xml)$/.test(f.type))
+      const links = e.clipboardData.getData('text/plain') ? '' : linksIn(e.clipboardData)
+      if (!file && !links) return
       e.preventDefault()
       e.stopPropagation()
-      onPasteImageRef.current(file)
+      if (file) onPasteImageRef.current?.(file)
+      else insertPlain(ed, ed.getSelections() ?? [], links)
     }
     el.addEventListener('paste', paste, true)
     return () => el.removeEventListener('paste', paste, true)
@@ -379,6 +395,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
 
   // Images dragged from the Files tab: insert #image(...) where they are dropped.
   // Files dragged in from the desktop: hand them to the page to upload and insert at the drop point.
+  // Text and links dragged in from elsewhere: insert them as they are.
   // Handled in the capture phase so Monaco's own drop handling never sees these drags.
   // While dragging, the editor's caret follows the pointer; it is put back if the drag leaves.
   const onDropFilesRef = useRef(onDropFiles)
@@ -389,7 +406,8 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     let saved: monaco.Selection | null = null
     const isAssetDrag = (e: DragEvent) => !!e.dataTransfer?.types.includes(ASSET_DRAG_TYPE)
     const isFileDrag = (e: DragEvent) => !!onDropFilesRef.current && !!e.dataTransfer?.types.includes('Files')
-    const isAsset = (e: DragEvent) => isAssetDrag(e) || isFileDrag(e)
+    const isTextDrag = (e: DragEvent) => !!e.dataTransfer && !e.dataTransfer.types.includes('Files') && e.dataTransfer.types.some(t => t === 'text/plain' || t === 'text/uri-list')
+    const isOurs = (e: DragEvent) => isAssetDrag(e) || isFileDrag(e) || isTextDrag(e)
     const target = (e: DragEvent) => editorRef.current?.getTargetAtClientPoint(e.clientX, e.clientY)?.position ?? null
     const editable = () => {
       const ed = editorRef.current
@@ -397,7 +415,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     }
     const end = () => { saved = null; el.classList.remove('editor-drop-target') }
     const over = (e: DragEvent) => {
-      if (!isAsset(e)) return
+      if (!isOurs(e)) return
       e.preventDefault()
       e.stopPropagation()
       const ed = editable()
@@ -408,7 +426,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
       if (pos) { ed.setPosition(pos); if (!ed.hasTextFocus()) ed.focus() }
     }
     const leave = (e: DragEvent) => {
-      if (!isAsset(e) || !saved) return
+      if (!isOurs(e) || !saved) return
       // relatedTarget is unreliable during drags; check whether the pointer actually left the editor.
       const r = el.getBoundingClientRect()
       if (e.clientX > r.left && e.clientX < r.right && e.clientY > r.top && e.clientY < r.bottom) return
@@ -416,13 +434,18 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
       end()
     }
     const drop = (e: DragEvent) => {
-      if (!isAsset(e)) return
+      if (!isOurs(e)) return
       e.preventDefault()
       e.stopPropagation()
       end()
       const ed = editable()
       const pos = target(e) ?? ed?.getPosition()
       if (!ed || !pos) return
+      if (isTextDrag(e) && !isAssetDrag(e)) {
+        insertPlain(ed, [monaco.Range.fromPositions(pos)], e.dataTransfer!.getData('text/plain') || linksIn(e.dataTransfer!))
+        ed.focus()
+        return
+      }
       if (!isAssetDrag(e)) {
         const files = Array.from(e.dataTransfer!.files)
         if (files.length) onDropFilesRef.current?.(files, pos)
@@ -476,6 +499,10 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     wordBasedSuggestions: 'off' as const,
     parameterHints: { enabled: false },
     contextmenu: false,
+    // Both insert links as snippets, which Monaco on its own puts in the text unprocessed, with a "$0" at the end.
+    // Without them, pasting takes the plain text; dropping is handled above.
+    pasteAs: { enabled: false },
+    dropIntoEditor: { enabled: false },
     scrollbar: { verticalScrollbarSize: 9, horizontalScrollbarSize: 9 },
   }), [fontSize, readOnly])
 
