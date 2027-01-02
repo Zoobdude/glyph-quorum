@@ -230,7 +230,7 @@ code { font-family: var(--mono); }
 /* ── Modals ──────────────────────────────────────────────────────────────── */
 
 .modal-backdrop {
-  position: fixed; inset: var(--view-top, 0px) 0 var(--view-below, 0px); z-index: 900; padding: 20px;
+  position: fixed; inset: var(--view-top, 0px) 0 var(--view-below, 0px); z-index: 900; padding: 20px 20px calc(20px + var(--view-strip, 0px));
   display: flex; align-items: center; justify-content: center;
   background: var(--scrim); animation: fade .12s ease;
 }
@@ -257,7 +257,7 @@ code { font-family: var(--mono); }
 .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .badge { display: inline-block; padding: 1px 7px; font-size: 11px; font-weight: 600; color: var(--subtext); background: var(--track); border-radius: 10px; }
 
-.toasts { position: fixed; left: 50%; bottom: calc(24px + var(--view-below, 0px)); z-index: 1100; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+.toasts { position: fixed; left: 50%; bottom: calc(24px + var(--view-below, 0px) + var(--view-strip, 0px)); z-index: 1100; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { padding: 9px 16px; font-size: 13px; color: #fff; background: var(--toast); border-radius: 9px; box-shadow: var(--shadow-lg); animation: pop .14s ease; }
 .toast.error { background: #b91c1c; }
 
