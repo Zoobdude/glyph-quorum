@@ -34,6 +34,8 @@ const PATHS = {
   cloud: 'M7 18a4.500 4.500 0 0 1-.500-9 6 6 0 0 1 11.600 1.500A3.800 3.800 0 0 1 17.500 18zM9.500 13.500l2 2 3.500-3.500',
   cloudOff: 'M7 18a4.500 4.500 0 0 1-.500-9 6 6 0 0 1 11.600 1.500A3.800 3.800 0 0 1 17.500 18zM10 12l4 4M14 12l-4 4',
   chevron: 'M6 9l6 6 6-6',
+  up: 'M6 15l6-6 6 6',
+  back: 'M20 12H5M11 6l-6 6 6 6',
   format: 'M4 6h16M8 10h12M8 14h12M4 18h16',
   eye: 'M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
   shield: 'M12 3l7 3v5.500c0 4.500-3 8-7 9.500-4-1.500-7-5-7-9.500V6zM9 12l2.200 2.200L15.200 10',
@@ -233,8 +235,8 @@ export function Confirm({ title, message, action, danger, onConfirm, onClose }: 
 }
 
 /** Small dialog asking for a single line of text (rename, etc.). */
-export function Prompt({ title, label, initial, action, onSubmit, onClose }: {
-  title: string; label: string; initial: string; action: string; onSubmit: (value: string) => void; onClose: () => void
+export function Prompt({ title, label, initial, action, maxLength = 120, onSubmit, onClose }: {
+  title: string; label: string; initial: string; action: string; maxLength?: number; onSubmit: (value: string) => void; onClose: () => void
 }) {
   const [value, setValue] = useState(initial)
   const submit = (e: React.FormEvent) => { e.preventDefault(); if (value.trim()) { onSubmit(value.trim()); onClose() } }
@@ -242,7 +244,7 @@ export function Prompt({ title, label, initial, action, onSubmit, onClose }: {
     <Modal title={title} onClose={onClose} width={420}>
       <form onSubmit={submit}>
         <label className="label" htmlFor="prompt-input">{label}</label>
-        <input id="prompt-input" className="input" value={value} maxLength={120} autoFocus onFocus={e => e.currentTarget.select()} onChange={e => setValue(e.target.value)} />
+        <input id="prompt-input" className="input" value={value} maxLength={maxLength} autoFocus onFocus={e => e.currentTarget.select()} onChange={e => setValue(e.target.value)} />
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 }}>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={!value.trim()}>{action}</button>

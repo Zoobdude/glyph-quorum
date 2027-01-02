@@ -1,4 +1,4 @@
-export interface User { id: string; email: string; name: string; color: string; role: 'admin' | 'user' }
+export interface User { id: string; email: string; name: string; color: string; role: 'admin' | 'user'; spellLanguage: string }
 export type RegistrationMode = 'open' | 'invite' | 'closed'
 export interface Reference { id: string; key: string; type: string; fields: Record<string, string>; updatedAt: number }
 export type Role = 'owner' | 'editor' | 'viewer'
@@ -24,7 +24,15 @@ export interface DocMeta {
 /** Someone as shown in sharing lists. */
 export type Person = Pick<User, 'id' | 'email' | 'name' | 'color'>
 export interface Member extends Person { role: 'viewer' | 'editor' }
-export interface VersionInfo { id: number; createdAt: number; author: string; size: number }
+export interface VersionInfo {
+  id: number
+  /** When the last change in it was made. */
+  createdAt: number
+  authors: { name: string; color: string }[]
+  name: string | null
+  /** The time of the version this one brought back. */
+  restoredFrom: number | null
+}
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message) }

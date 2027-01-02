@@ -125,7 +125,7 @@ function buildServer(user: User, tokenName: string): McpServer {
   }
 
   /** Apply edits to the live document, so everyone with it open sees them at once. */
-  const change = (id: string, fn: (doc: Y.Doc) => void) => editDocument(id, { ...user, name: agent }, fn)
+  const change = (id: string, fn: (doc: Y.Doc) => void) => editDocument(id, { ...user, name: agent, color: AI_COLOR }, fn, { agent: true })
 
   server.registerTool('list_documents', {
     title: 'List documents',

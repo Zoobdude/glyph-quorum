@@ -51,6 +51,7 @@ export function narrow(find: string, replace: string): { offset: number; remove:
 }
 
 const TOKEN = /[\p{L}\p{N}_]+|\s+|[^\p{L}\p{N}_\s]/gu
+const LINE = /[^\n]*\n|[^\n]+/g
 /** Work allowed for telling words apart, for one edit and for all the edits of one request. */
 const MAX_DIFF_CELLS = 4_000_000
 const MAX_TOTAL_DIFF_CELLS = 12_000_000
@@ -61,9 +62,9 @@ const MAX_TOTAL_DIFF_CELLS = 12_000_000
  * "Teh"→"The" and "is"→"are"). Changes separated only by spaces or punctuation
  * are kept together, so a rewritten phrase stays one readable change.
  */
-export function hunks(find: string, replace: string, budget = { cells: MAX_TOTAL_DIFF_CELLS }): { offset: number; remove: string; insert: string }[] {
+export function hunks(find: string, replace: string, budget = { cells: MAX_TOTAL_DIFF_CELLS }, token = TOKEN): { offset: number; remove: string; insert: string }[] {
   const outer = narrow(find, replace)
-  const a = outer.remove.match(TOKEN) ?? [], b = outer.insert.match(TOKEN) ?? []
+  const a = outer.remove.match(token) ?? [], b = outer.insert.match(token) ?? []
   const cells = a.length * b.length
   if (!cells || cells > Math.min(MAX_DIFF_CELLS, budget.cells)) return outer.remove || outer.insert ? [outer] : []
   budget.cells -= cells
@@ -99,6 +100,12 @@ export function hunks(find: string, replace: string, budget = { cells: MAX_TOTAL
     } else merged.push(h)
   }
   return merged.map(({ offset, remove, insert }) => ({ offset, remove, insert }))
+}
+
+/** The separate changes that turn one whole text into another: first told apart by line, then by word. In order. */
+export function changesBetween(from: string, to: string): { offset: number; remove: string; insert: string }[] {
+  const budget = { cells: MAX_TOTAL_DIFF_CELLS }
+  return hunks(from, to, budget, LINE).flatMap(line => hunks(line.remove, line.insert, budget).map(h => ({ ...h, offset: line.offset + h.offset })))
 }
 
 /**

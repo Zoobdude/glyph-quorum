@@ -3,9 +3,11 @@ import * as Y from 'yjs'
 import type { User } from './auth.js'
 import { ID_RE } from './db.js'
 import { normaliseStyle } from './citationStyles.js'
-import { getAccess, loadState, saveState, snapshotVersion, renameDocument, keepDocument, cleanTitle, type Role } from './documents.js'
+import { getAccess, loadState, saveState, changedAt, renameDocument, keepDocument, cleanTitle, type Role } from './documents.js'
+import { trackDocument, keepState, saveVersions, type Snapshot } from './versions.js'
+import { restoreText } from './restore.js'
 
-interface ConnectionContext { user?: User; role?: Role }
+interface ConnectionContext { user?: User; role?: Role; agent?: boolean }
 
 /** Open documents already known not to be drafts, so typing does not query the database. */
 const kept = new WeakSet<Y.Doc>()
@@ -33,6 +35,7 @@ export const hocuspocus = new Hocuspocus<ConnectionContext>({
       try { Y.applyUpdate(document, state) }
       catch (e) { console.warn(`[folio] failed to load document ${documentName}:`, e) }
     }
+    trackDocument(document, await changedAt(documentName))
     return document
   },
 
@@ -44,11 +47,11 @@ export const hocuspocus = new Hocuspocus<ConnectionContext>({
     catch (e) { kept.delete(document); throw e }
   },
 
-  async onStoreDocument({ document, documentName, lastContext }) {
-    await saveState(documentName, Y.encodeStateAsUpdate(document))
+  async onStoreDocument({ document, documentName }) {
+    if (!await saveState(documentName, Y.encodeStateAsUpdate(document))) return
     const title = document.getMap('settings').get('title')
     if (typeof title === 'string') await renameDocument(documentName, cleanTitle(title))
-    await snapshotVersion(documentName, document.getText('content').toString(), lastContext?.user?.name ?? 'Unknown')
+    await saveVersions(documentName, document)
   },
 })
 
@@ -72,11 +75,32 @@ export async function readDocument(docId: string): Promise<{ content: string; ci
   return result
 }
 
-/** Apply a server-side change to a document so that connected editors see it live. */
-export async function editDocument(docId: string, user: User, fn: (doc: Y.Doc) => void): Promise<void> {
-  const conn = await hocuspocus.openDirectConnection(docId, { user, role: 'owner' } satisfies ConnectionContext)
-  try { await conn.transact(doc => fn(doc)) }
+/**
+ * Apply a server-side change to a document so that connected editors see it live.
+ * An AI assistant's (`agent`) is a version of its own, with the document as it was before kept as another.
+ */
+export async function editDocument(docId: string, user: User, fn: (doc: Y.Doc) => void, { agent = false } = {}): Promise<void> {
+  const conn = await hocuspocus.openDirectConnection(docId, { user, role: 'owner', agent } satisfies ConnectionContext)
+  try { await conn.transact(doc => { if (agent) keepState(doc); fn(doc) }) }
   finally { await conn.disconnect() }
+}
+
+/** Take a document back to a version. What it replaces is kept as a version too, so this can be undone. */
+export async function restoreDocument(docId: string, user: User, version: Snapshot & { createdAt: number }): Promise<void> {
+  const conn = await hocuspocus.openDirectConnection(docId, { user, role: 'owner' } satisfies ConnectionContext)
+  try {
+    let changed: Y.Doc | undefined
+    await conn.transact(doc => {
+      keepState(doc)
+      restoreText(doc, version.content)
+      const settings = doc.getMap('settings')
+      if (version.citationStyle !== null) settings.set('citationStyle', version.citationStyle)
+      if (version.useLibrary !== null) settings.set('useLibrary', version.useLibrary)
+      changed = doc
+    })
+    // Who made the change is only known once it is complete.
+    if (changed) keepState(changed, version.createdAt)
+  } finally { await conn.disconnect() }
 }
 
 /** Drop every connection to a document; clients reconnect and are re-authorised with current permissions. */

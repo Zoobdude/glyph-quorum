@@ -11,7 +11,7 @@ import { SlashCommandPalette } from './SlashCommandPalette'
 import { ASSET_DRAG_TYPE, imageMarkup } from '../lib/assetDrag'
 import { registerTypstFormatter } from '../lib/formatter'
 import type { Comment, Change } from '../hooks/useCollab'
-import { findSpellIssues, registerSpellCodeActions, updateSpellController, type SpellIssue } from '../lib/spellcheck'
+import { findSpellIssues, registerSpellCodeActions, setSpellLanguage, updateSpellController, type SpellIssue } from '../lib/spellcheck'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ;(self as any).MonacoEnvironment = { getWorker: () => new editorWorker() }
@@ -46,6 +46,7 @@ interface Props {
   comments: Comment[]
   changes: Change[]
   spellCheckEnabled: boolean
+  spellLanguage: string
   dictionary: string[]
   onAddToDictionary: (word: string) => void
   readOnly?: boolean
@@ -57,7 +58,7 @@ interface Props {
   onDropFiles?: (files: File[], position: monaco.IPosition) => void
 }
 
-export const Editor = memo(function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, dictionary, onAddToDictionary, readOnly = false, onCite, onPasteImage, onDropFiles }: Props) {
+export const Editor = memo(function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, spellLanguage, dictionary, onAddToDictionary, readOnly = false, onCite, onPasteImage, onDropFiles }: Props) {
   const editorRef      = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
   const themeName      = useTheme().theme === 'dark' ? 'folio-typst-dark' : 'folio-typst'
   const themeNameRef   = useRef(themeName)
@@ -170,8 +171,8 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     } catch (e) { console.error('Spell check failed:', e) }
   }, [])
 
-  // Check (or clear the marks) as soon as spellcheck is switched on or off.
-  useEffect(() => { runSpellCheck() }, [spellCheckEnabled, runSpellCheck])
+  // Check (or clear the marks) as soon as spellcheck is switched on or off, or to another language.
+  useEffect(() => { setSpellLanguage(spellLanguage); runSpellCheck() }, [spellCheckEnabled, spellLanguage, runSpellCheck])
 
   // Re-filter immediately when the shared dictionary changes (no need to
   // wait for the next edit).

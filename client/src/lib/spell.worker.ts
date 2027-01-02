@@ -6,12 +6,12 @@ import nspell from 'nspell'
  */
 
 export type SpellRequest =
-  | { id: number; type: 'check'; words: string[] }
-  | { id: number; type: 'suggest'; word: string }
+  { id: number; language: string }
+  & ({ type: 'check'; words: string[] } | { type: 'suggest'; word: string })
 /** `check` answers with the words that are misspelled, `suggest` with the corrections; `error` if either failed. */
 export type SpellReply = { id: number; words: string[]; error?: string }
 
-/** Product/technical names that would otherwise false-positive against the general English dictionary. */
+/** Product/technical names that would otherwise false-positive against the general dictionaries. */
 const BUILT_IN_ALLOWLIST = ['typst', 'folio', 'hocuspocus']
 
 const load = async (path: string) => {
@@ -20,17 +20,22 @@ const load = async (path: string) => {
   return r.text()
 }
 
-const ready = Promise.all([load('/dict/en.aff'), load('/dict/en.dic')]).then(([aff, dic]) => {
+const open = async (language: string) => {
+  const [aff, dic] = await Promise.all([load(`/dict/${language}.aff`), load(`/dict/${language}.dic`)])
   const spell = nspell(aff, dic)
   for (const word of BUILT_IN_ALLOWLIST) spell.add(word)
   return spell
-})
+}
+
+/** The dictionary in use. They take up a lot of memory, so only one is kept. */
+let current: { language: string; spell: ReturnType<typeof open> } | null = null
 
 self.onmessage = async (e: MessageEvent<SpellRequest>) => {
   const req = e.data
   let reply: SpellReply
   try {
-    const spell = await ready
+    if (current?.language !== req.language) current = { language: req.language, spell: open(req.language) }
+    const spell = await current.spell
     reply = { id: req.id, words: req.type === 'check' ? req.words.filter(w => !spell.correct(w)) : spell.suggest(req.word) }
   } catch (err) {
     reply = { id: req.id, words: [], error: String(err) }

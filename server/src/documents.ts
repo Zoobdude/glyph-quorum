@@ -146,12 +146,19 @@ export async function loadState(docId: string): Promise<Buffer | null> {
   return row ? Buffer.from(row.state) : null
 }
 
-export async function saveState(docId: string, state: Uint8Array): Promise<void> {
-  await db.$transaction(async tx => {
+/** Returns false if there is no such document any more. */
+export async function saveState(docId: string, state: Uint8Array): Promise<boolean> {
+  return db.$transaction(async tx => {
     // The document may have been deleted while it was still open in memory.
-    if ((await tx.document.updateMany({ where: { id: docId }, data: { updatedAt: now() } })).count === 0) return
+    if ((await tx.document.updateMany({ where: { id: docId }, data: { updatedAt: now() } })).count === 0) return false
     await tx.docState.upsert({ where: { docId }, create: { docId, state: bytes(state) }, update: { state: bytes(state) } })
+    return true
   })
+}
+
+/** When the document was last saved, or 0 if it does not exist. */
+export async function changedAt(docId: string): Promise<number> {
+  return ms((await db.document.findUnique({ where: { id: docId }, select: { updatedAt: true } }))?.updatedAt ?? 0n)
 }
 
 export async function renameDocument(docId: string, title: string): Promise<void> {
@@ -179,18 +186,19 @@ export async function deleteDocument(docId: string): Promise<void> {
   rmSync(join(ASSETS_DIR, docId), { recursive: true, force: true })
 }
 
-/** Copy a document (current state + assets) into a new one owned by `ownerId`. */
+/** Copy a document (current state + assets) into a new one owned by `ownerId`. With `version`, its text and style come from there. */
 export async function copyDocument(source: DocRow, ownerId: string, liveState: Uint8Array | null,
-  { title = cleanTitle(`Copy of ${source.title}`), ...options }: NewDocOptions & { title?: string } = {}): Promise<string> {
+  { title = cleanTitle(`Copy of ${source.title}`), version, ...options }: NewDocOptions & { title?: string; version?: { content: string; citationStyle: string | null } } = {}): Promise<string> {
   const ydoc = new Y.Doc()
   const state = liveState ?? await loadState(source.id)
   if (state) Y.applyUpdate(ydoc, state)
   // A copy starts with a clean slate for review state.
   const settings = ydoc.getMap('settings')
   const fresh = new Y.Doc()
-  fresh.getText('content').insert(0, ydoc.getText('content').toString())
+  fresh.getText('content').insert(0, version?.content ?? ydoc.getText('content').toString())
   fresh.getMap('settings').set('title', title)
-  if (settings.get('citationStyle')) fresh.getMap('settings').set('citationStyle', settings.get('citationStyle'))
+  const style = version?.citationStyle ?? settings.get('citationStyle')
+  if (style) fresh.getMap('settings').set('citationStyle', style)
   const dict = ydoc.getArray<string>('dictionary').toArray()
   if (dict.length) fresh.getArray<string>('dictionary').push(dict)
   const id = await createDocument(ownerId, title, '', Y.encodeStateAsUpdate(fresh), options)
@@ -236,33 +244,6 @@ export async function saveThumb(docId: string, version: number, png: Buffer | nu
     create: { docId, version: v, png: png ? bytes(png) : null },
     update: png ? { version: v, png: bytes(png) } : { version: v },
   })
-}
-
-// ── Version history ──────────────────────────────────────────────────────────
-
-const VERSION_INTERVAL = 10 * 60 * 1000
-const MAX_VERSIONS = 60
-
-/** Snapshot the text if it changed and enough time has passed since the last snapshot (or `force`). */
-export async function snapshotVersion(docId: string, content: string, author: string, force = false): Promise<void> {
-  const last = await db.docVersion.findFirst({ where: { docId }, orderBy: { id: 'desc' }, select: { createdAt: true, content: true } })
-  if (last?.content === content) return
-  if (!last && !content) return
-  if (!force && last && Date.now() - ms(last.createdAt) < VERSION_INTERVAL) return
-  await db.docVersion.create({ data: { docId, createdAt: now(), author: author.slice(0, 80), content } })
-  const oldest = await db.docVersion.findFirst({ where: { docId }, orderBy: { id: 'desc' }, skip: MAX_VERSIONS, select: { id: true } })
-  if (oldest) await db.docVersion.deleteMany({ where: { docId, id: { lte: oldest.id } } })
-}
-
-/** Metadata only: the text of each version is not read, just its length. */
-export async function listVersions(docId: string) {
-  const rows = await db.$queryRaw<{ id: number | bigint; createdAt: number | bigint; author: string; size: number | bigint }[]>`
-    SELECT id, created_at AS "createdAt", author, LENGTH(content) AS size FROM doc_versions WHERE doc_id = ${docId} ORDER BY id DESC`
-  return rows.map(r => ({ id: Number(r.id), createdAt: Number(r.createdAt), author: r.author, size: Number(r.size) }))
-}
-export async function getVersion(docId: string, id: number) {
-  const v = await db.docVersion.findFirst({ where: { docId, id }, select: { id: true, createdAt: true, author: true, content: true } })
-  return v ? { ...v, createdAt: ms(v.createdAt) } : undefined
 }
 
 // ── Legacy migration ─────────────────────────────────────────────────────────

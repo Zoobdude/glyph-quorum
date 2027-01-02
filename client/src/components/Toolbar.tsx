@@ -24,7 +24,8 @@ interface Props {
   onDownloadTyp: () => void
   onDownloadPdf: () => void
   onShare: () => void
-  onHistory: () => void
+  /** Left out for those who may not see it. */
+  onHistory?: () => void
   onCopy: () => void
   onSaveTemplate: () => void
   onTrash: () => void
@@ -91,7 +92,7 @@ export function Toolbar(p: Props) {
           <MenuItem icon="download" onClick={p.onDownloadTyp}>Download source (.typ)</MenuItem>
           <MenuItem icon="download" onClick={p.onDownloadPdf} disabled={!p.hasPdf}>Download PDF</MenuItem>
           <div className="menu-sep" />
-          <MenuItem icon="history" onClick={p.onHistory}>Version history</MenuItem>
+          {p.onHistory && <MenuItem icon="history" onClick={p.onHistory}>Version history</MenuItem>}
           <MenuItem icon="copy" onClick={p.onCopy}>Make a copy</MenuItem>
           <MenuItem icon="book" onClick={p.onSaveTemplate}>Save as template</MenuItem>
           {doc.role === 'owner' && <>
@@ -117,7 +118,7 @@ export function Toolbar(p: Props) {
           </MenuButton>
         )}
 
-        <SaveStatus canEdit={canEdit} connected={p.connected} synced={p.synced} unsaved={p.unsaved} />
+        <SaveStatus canEdit={canEdit} connected={p.connected} synced={p.synced} unsaved={p.unsaved} onHistory={p.onHistory} />
       </div>
 
       <div className="seg" role="group" aria-label="Layout">
@@ -161,10 +162,10 @@ export function Toolbar(p: Props) {
   )
 }
 
-function SaveStatus({ canEdit, connected, synced, unsaved }: { canEdit: boolean; connected: boolean; synced: boolean; unsaved: boolean }) {
+function SaveStatus({ canEdit, connected, synced, unsaved, onHistory }: { canEdit: boolean; connected: boolean; synced: boolean; unsaved: boolean; onHistory?: () => void }) {
   let icon: 'cloud' | 'cloudOff' | 'eye' = 'cloud'
   let label = 'Saved'
-  let title = 'Every change is saved automatically'
+  let title = 'Every change is saved automatically. Click for earlier versions.'
   if (!connected) {
     icon = 'cloudOff'
     label = synced ? 'Offline' : 'Connecting…'
@@ -173,7 +174,9 @@ function SaveStatus({ canEdit, connected, synced, unsaved }: { canEdit: boolean;
   else if (unsaved) label = 'Saving…'
   return (
     <span className="ed-status hide-medium" title={title} style={!connected && synced ? { color: 'var(--yellow)' } : undefined} role="status">
-      <Icon name={icon} size={16} />{label}
+      {onHistory
+        ? <button onClick={onHistory} aria-label={`${label}. Version history`}><Icon name={icon} size={16} />{label}</button>
+        : <><Icon name={icon} size={16} />{label}</>}
     </span>
   )
 }
