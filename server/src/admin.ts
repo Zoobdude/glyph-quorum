@@ -82,7 +82,7 @@ export async function deleteUser(userId: string, transferTo: string | null): Pro
   const owned = (await db.document.findMany({ where: { ownerId: userId }, select: { id: true } })).map(r => r.id)
   if (transferTo) {
     await db.$transaction([
-      db.document.updateMany({ where: { ownerId: userId }, data: { ownerId: transferTo } }),
+      db.document.updateMany({ where: { ownerId: userId }, data: { ownerId: transferTo, folderId: null } }),
       // The new owner no longer needs to be a member of documents they now own.
       db.docMember.deleteMany({ where: { userId: transferTo, document: { ownerId: transferTo } } }),
       db.user.delete({ where: { id: userId } }),

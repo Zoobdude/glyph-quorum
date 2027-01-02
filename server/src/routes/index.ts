@@ -4,6 +4,7 @@ import { rateLimit } from '../security.js'
 import { accounts } from './accounts.js'
 import { setup } from './setup.js'
 import { admin } from './admin.js'
+import { folders } from './folders.js'
 import { documents } from './documents.js'
 import { sharing } from './sharing.js'
 import { render } from './render.js'
@@ -19,6 +20,7 @@ import { packages } from './packages.js'
  *   accounts   /auth/*                       sign-up, sign-in, profile
  *   admin      /admin/*                      users, invites, settings (administrators only)
  *   documents  /docs, /docs/:id, …/copy      the file manager
+ *   folders    /folders                      each user's folders for their own documents
  *   sharing    /docs/:id/members             who has access
  *   render     /docs/:id/compile, …/jump, …/placements, …/thumbnail
  *   assets     /docs/:id/assets              uploaded files
@@ -39,6 +41,6 @@ api.use(setup, accounts)
 
 // …everything registered below this line requires a signed-in user.
 api.use(requireUser)
-api.use(documents, sharing, render, assets, versions, references, packages, admin)
+api.use(documents, folders, sharing, render, assets, versions, references, packages, admin)
 
 api.use((_req, res) => { res.status(404).json({ error: 'Not found' }) })

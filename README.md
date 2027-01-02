@@ -33,6 +33,7 @@ Everything can be changed afterwards under **Admin centre** in the account menu.
 
 **Documents**
 - **File manager**: My documents, Shared with me, Recent, Starred and Trash, with first-page previews, search, sorting, and grid or list layouts
+- **Folders**: sort your own documents into folders, and folders within folders, by dragging or with **Move to folder…**. They are private to you and change nothing about sharing. Deleting one keeps what is in it
 - **Templates**: Blank, Article, Report, Letter or Meeting notes, or import existing `.typ` files (drag and drop works)
 - **Version history**: every stretch of editing is saved as a version. See what each one changed or the pages it made, name the important ones, copy them, or restore one, which can itself be undone. For editors only. Older versions are thinned out to one an hour after two days and one a day after two months; named ones are kept. Images are not part of versions
 

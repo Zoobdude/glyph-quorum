@@ -65,7 +65,7 @@ export function Toolbar(p: Props) {
 
   return (
     <header className="ed-top">
-      <Link to="/" className="brand" title="All documents" aria-label="Back to all documents"><Logo /></Link>
+      <Link to={doc.folderId ? `/?folder=${doc.folderId}` : '/'} className="brand" title="All documents" aria-label="Back to all documents"><Logo /></Link>
 
       <div className="ed-left">
         <input
