@@ -226,6 +226,8 @@ code { font-family: var(--mono); }
 .menu-item .shortcut { margin-left: auto; padding-left: 16px; font: 11px var(--mono); color: var(--overlay); }
 .menu-sep { height: 1px; margin: 6px 4px; background: var(--line); }
 .menu-header { padding: 8px 10px 10px; }
+.spell-menu { min-width: 200px; max-width: min(340px, calc(100vw - 16px)); overflow-y: auto; }
+.spell-menu .note { padding: 8px 10px; font-size: 13px; color: var(--subtext); }
 
 /* ── Modals ──────────────────────────────────────────────────────────────── */
 
@@ -434,6 +436,10 @@ code { font-family: var(--mono); }
 @media (pointer: coarse) {
   .icon-btn { width: 36px; height: 36px; }
   .panel-foot { height: 42px; }
+  .spell-menu .menu-item { min-height: 42px; font-size: 15px; }
+  /* Side by side, as an on-screen keyboard leaves little height. */
+  .spell-menu .words { display: flex; flex-wrap: wrap; gap: 6px; }
+  .spell-menu .words .menu-item { width: auto; padding: 7px 14px; background: var(--field); }
   .panel-foot .icon-btn { width: 36px; height: 34px; }
   /* Safari zooms the page in when a field with smaller text is focused. */
   .sidebar textarea, .sidebar select, .modal input, .modal textarea, .modal select { font-size: 16px !important; }

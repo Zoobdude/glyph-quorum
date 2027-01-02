@@ -19,6 +19,7 @@
 use std::any::Any;
 use std::io::{self, Read};
 use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::LazyLock;
@@ -26,8 +27,9 @@ use std::sync::LazyLock;
 use serde_json::json;
 use typst::diag::{FileError, FileResult};
 use typst::foundations::{Bytes, Datetime, Duration};
-use typst::introspection::PagedPosition;
+use typst::introspection::{Location, PagedPosition, Tag};
 use typst::layout::{Abs, Frame, FrameItem, Point, Transform};
+use typst::model::OutlineElem;
 use typst::syntax::{FileId, RootedPath, Source, Span, SyntaxKind, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
@@ -123,6 +125,9 @@ struct Placer<'a> {
     main: &'a Source,
     page: usize,
     found: Vec<Placed>,
+    /// The tables of contents, of figures and so on that are being gone through, and the
+    /// stretch of the main file each was made by (empty if it comes from elsewhere).
+    outlines: Vec<(Location, Range<usize>)>,
 }
 
 impl Placer<'_> {
@@ -138,6 +143,11 @@ impl Placer<'_> {
                     }
                 }
                 FrameItem::Shape(_, span) | FrameItem::Image(_, _, span) => self.place(*span, 0, 0, at),
+                FrameItem::Tag(Tag::Start(elem, _)) if elem.is::<OutlineElem>() => {
+                    let made_by = self.main.find(elem.span()).map_or(0..0, |node| node.range());
+                    self.outlines.extend(elem.location().map(|location| (location, made_by)));
+                }
+                FrameItem::Tag(Tag::End(location, ..)) => self.outlines.retain(|(open, _)| open != location),
                 FrameItem::Link(..) | FrameItem::Tag(..) => {}
             }
         }
@@ -155,6 +165,11 @@ impl Placer<'_> {
             }
             _ => (node.offset(), node.offset()),
         };
+        // An outline only repeats headings and captions. What is meant is always the original, even where
+        // it seems to be missing: a space being typed at the end of a caption shows in the outline alone.
+        if self.outlines.iter().any(|(_, made_by)| !made_by.contains(&offset)) {
+            return;
+        }
         let y = Point::zero().transform(at).y.to_pt();
         // More output of the same piece of code: where it starts is enough.
         if self.found.last().is_some_and(|before| before.offset == offset && before.last == last) {
@@ -164,8 +179,7 @@ impl Placer<'_> {
     }
 }
 
-/// Text can appear more than once: a heading is also in the table of contents, and perhaps
-/// at the top of every page. The place meant is the one next to what follows it in the source.
+/// Text can appear more than once: a heading may also be at the top of every page. The place meant is the one next to what follows it in the source.
 fn settle(found: &[Placed]) -> Vec<(usize, &Placed)> {
     // Every place showing the text at each offset. Lines break differently in different places,
     // so what counts is that a line includes the offset, not that it starts there.
@@ -197,7 +211,7 @@ fn settle(found: &[Placed]) -> Vec<(usize, &Placed)> {
 }
 
 fn map(document: &PagedDocument, main: &Source) -> serde_json::Value {
-    let mut placer = Placer { main, page: 0, found: vec![] };
+    let mut placer = Placer { main, page: 0, found: vec![], outlines: vec![] };
     for page in document.pages() {
         placer.page += 1;
         placer.frame(&page.frame, Transform::identity());

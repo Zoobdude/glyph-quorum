@@ -2,7 +2,7 @@ import React, { memo, useState, useRef, useEffect } from 'react'
 import * as monaco from 'monaco-editor'
 import type { Comment, UserPresence, Change, CitationStyle } from '../hooks/useCollab'
 import { ReferencesPanel } from './ReferencesPanel'
-import { ASSET_DRAG_TYPE, imageMarkup, isImageName as isImage, renameReferences, splitExtension } from '../lib/assetDrag'
+import { ASSET_DRAG_TYPE, imageMarkup, insertImages, isImageName as isImage, renameReferences, splitExtension } from '../lib/assetDrag'
 import { AssetNameDialog } from './AssetNameDialog'
 import { CommentThread } from './CommentThread'
 import { ChangesList } from './ChangesList'
@@ -66,8 +66,7 @@ export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, 
     const sel = ed?.getSelection()
     if (!ed || !sel || !canEdit) return
     if (!isImage(name)) return
-    ed.executeEdits('insert-asset', [{ range: sel, text: imageMarkup(name), forceMoveMarkers: true }])
-    ed.focus()
+    insertImages(ed, sel, [name])
   }
 
   useEffect(() => { if (open && (tab === 'assets' || tab === 'refs')) refresh() }, [open, tab, refresh])

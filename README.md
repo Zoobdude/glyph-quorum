@@ -42,13 +42,13 @@ Everything can be changed afterwards under **Admin centre** in the account menu.
 - **Sharing**: add people by email as *Editor* or *Viewer*, or turn on link sharing for anyone signed in. Changes to access apply immediately
 - **Live editing**: see every collaborator's cursor in real time
 - **Comments and Track Changes**: inline comments, and suggested edits that can be accepted or rejected
-- **Spell check**: in UK (the default), US, Australian or Canadian English, chosen per user in Account settings, with a dictionary for each document, shared by everyone who edits it (**Tools → Dictionary**)
+- **Spell check**: tap or click an underlined word to correct it or add it to the dictionary. In UK (the default), US, Australian or Canadian English, chosen per user in Account settings, with a dictionary for each document, shared by everyone who edits it (**Tools → Dictionary**)
 - **Admin centre**: manage users, create invite links, choose who can sign up, and review an activity log
 
 **Writing**
 - **Live preview**: compiles on the server as you type; click anywhere in the preview to jump to that place in the source, and the preview follows the part you are editing (**Tools → Preview follows cursor**)
 - **Package updates**: opening a document that imports [Typst Universe](https://typst.app/universe) packages checks in the background for newer versions. They are tried out before the document is changed, and only when you ask. The server fetches the package list itself, so which packages you use is not shared
-- **Files**: upload images and `.bib` files, paste images straight into the editor, and rename files with references in the source updated for you
+- **Files**: upload images and `.bib` files, drag or paste images straight into the editor, where they become numbered figures ready for a caption, and rename files with references in the source updated for you
 - **Reference library**: a personal library you can cite from any document
 - **Citations**: any of Typst's built-in bibliography styles (Harvard by default), chosen per document
 - **Slash commands**: type `/` for headings, lists, tables, images, math, code blocks and more
