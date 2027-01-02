@@ -8,6 +8,7 @@ import { buildMonacoTheme } from '../lib/tokenColors'
 import { useTheme } from '../lib/theme'
 import { filterCommands, type SlashCommand } from '../lib/slashCommands'
 import { SlashCommandPalette } from './SlashCommandPalette'
+import { SpellMenu } from './SpellMenu'
 import { ASSET_DRAG_TYPE, insertImages } from '../lib/assetDrag'
 import { registerTypstFormatter } from '../lib/formatter'
 import type { Comment, Change } from '../hooks/useCollab'
@@ -73,6 +74,7 @@ function insertPlain(ed: monaco.editor.ICodeEditor, ranges: monaco.Range[], text
 
 export const Editor = memo(function Editor({ onMount: onMountProp, onContentChange, fontSize, comments, changes, spellCheckEnabled, spellLanguage, dictionary, onAddToDictionary, readOnly = false, onCite, onPasteImage, onDropFiles }: Props) {
   const editorRef      = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+  const [mounted, setMounted] = useState<monaco.editor.IStandaloneCodeEditor | null>(null)
   const themeName      = useTheme().theme === 'dark' ? 'folio-typst-dark' : 'folio-typst'
   const themeNameRef   = useRef(themeName)
   themeNameRef.current = themeName
@@ -169,10 +171,21 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
   useEffect(() => { spellEnabledRef.current = spellCheckEnabled }, [spellCheckEnabled])
   useEffect(() => { dictionarySetRef.current = new Set(dictionary.map(w => w.toLowerCase())) }, [dictionary])
 
+  // A wavy underline under words the spellchecker doesn't recognize.
+  // Corrections are looked up on demand by SpellMenu and the hover and Quick Fix providers.
+  const underline = useCallback((issues: SpellIssue[]) => {
+    const ed = editorRef.current
+    if (!ed?.getModel()) return
+    spellDecorationsRef.current = ed.deltaDecorations(spellDecorationsRef.current, issues.map(i => ({
+      range: new monaco.Range(i.lineNumber, i.startColumn, i.lineNumber, i.endColumn),
+      options: { inlineClassName: 'spell-error' },
+    })))
+  }, [])
+
   const runSpellCheck = useCallback(async () => {
     const run = ++spellRunRef.current
     const model = editorRef.current?.getModel()
-    if (!model || !spellEnabledRef.current) { setSpellIssues(cur => (cur.length ? [] : cur)); return }
+    if (!model || !spellEnabledRef.current) { underline([]); setSpellIssues(cur => (cur.length ? [] : cur)); return }
     const combined = new Set(dictionarySetRef.current)
     for (const w of ignoredWordsRef.current) combined.add(w)
     const version = model.getVersionId()
@@ -180,9 +193,11 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
       const issues = await findSpellIssues(model.getValue(), combined)
       // Superseded, or the text moved on meanwhile (its own check is already scheduled).
       if (run !== spellRunRef.current || model.isDisposed() || model.getVersionId() !== version) return
+      // Even if they are the same: a word that was changed and changed back has lost its underline.
+      underline(issues)
       setSpellIssues(cur => (sameIssues(cur, issues) ? cur : issues))
     } catch (e) { console.error('Spell check failed:', e) }
-  }, [])
+  }, [underline])
 
   // Check (or clear the marks) as soon as spellcheck is switched on or off, or to another language.
   useEffect(() => { setSpellLanguage(spellLanguage); runSpellCheck() }, [spellCheckEnabled, spellLanguage, runSpellCheck])
@@ -206,6 +221,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
 
   const handleMount: OnMount = useCallback((ed) => {
     editorRef.current = ed
+    setMounted(ed)
     monaco.editor.setTheme(themeNameRef.current)
     ed.addCommand(monaco.KeyCode.F1, () => {})
     onMountProp(ed)
@@ -342,23 +358,6 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     changeDecorationsRef.current = ed.deltaDecorations(changeDecorationsRef.current, newDecorations)
   }, [changes])
 
-  // Render a wavy underline under words the spellchecker doesn't recognize.
-  // Corrections are looked up on demand by the hover and Quick Fix providers.
-  useEffect(() => {
-    const ed = editorRef.current
-    const model = ed?.getModel()
-    if (!ed || !model) return
-
-    const lineCount = model.getLineCount()
-    const newDecorations: monaco.editor.IModelDeltaDecoration[] = spellIssues
-      .filter(i => i.lineNumber <= lineCount)
-      .map(i => ({
-        range: new monaco.Range(i.lineNumber, i.startColumn, i.lineNumber, i.endColumn),
-        options: { inlineClassName: 'spell-error' },
-      }))
-    spellDecorationsRef.current = ed.deltaDecorations(spellDecorationsRef.current, newDecorations)
-  }, [spellIssues])
-
   // Re-layout Monaco whenever the container is resized
   useEffect(() => {
     const el = containerRef.current
@@ -494,6 +493,8 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
     wordBasedSuggestions: 'off' as const,
     parameterHints: { enabled: false },
     contextmenu: false,
+    // It came and went, was hard to hit with a finger, and only ever offered what SpellMenu does.
+    lightbulb: { enabled: monaco.editor.ShowLightbulbIconMode.Off },
     // Both insert links as snippets, which Monaco on its own puts in the text unprocessed, with a "$0" at the end.
     // Without them, pasting takes the plain text; dropping is handled above.
     pasteAs: { enabled: false },
@@ -514,6 +515,7 @@ export const Editor = memo(function Editor({ onMount: onMountProp, onContentChan
         onMount={handleMount}
         options={options}
       />
+      {mounted && !readOnly && <SpellMenu editor={mounted} />}
       <SlashCommandPalette {...palette} onSelect={doInsert} onClose={closePalette} />
     </div>
   )

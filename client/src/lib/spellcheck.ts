@@ -165,6 +165,19 @@ export function updateSpellController(patch: Partial<SpellController>): void {
   Object.assign(controller, patch)
 }
 
+export const addToDictionary = (word: string): void => controller.onAddToDictionary(word)
+export const ignoreWord = (word: string): void => controller.onIgnoreWord(word)
+
+/** The misspelled word at a position, if there is one and it has not been changed since the last check. */
+export function issueAt(model: monaco.editor.ITextModel, { lineNumber, column }: monaco.IPosition): SpellIssue | null {
+  const issue = controller.issues.find(i => i.lineNumber === lineNumber && column >= i.startColumn && column <= i.endColumn)
+  if (!issue || lineNumber > model.getLineCount()) return null
+  return model.getLineContent(lineNumber).slice(issue.startColumn - 1, issue.endColumn - 1) === issue.word ? issue : null
+}
+
+/** What a misspelled word may have been meant to be, likeliest first. */
+export const correctionsFor = (word: string): Promise<string[]> => suggest(word).then(found => found.slice(0, 5), () => [])
+
 let registered = false
 
 /** Idempotent — safe to call on every Editor mount. */
@@ -172,17 +185,16 @@ export function registerSpellCodeActions(): void {
   if (registered) return
   registered = true
 
-  // Corrections are looked up only when someone asks for them: on hover or in the Quick Fix menu.
+  // Corrections are looked up only when someone asks for them: on hover, in the menu (SpellMenu) or with the Quick Fix shortcut.
   monaco.languages.registerHoverProvider(TYPST_LANGUAGE_ID, {
-    async provideHover(_model, position) {
-      const issue = controller.issues.find(i =>
-        i.lineNumber === position.lineNumber && position.column >= i.startColumn && position.column <= i.endColumn)
+    async provideHover(model, position) {
+      const issue = issueAt(model, position)
       if (!issue) return null
-      const found = (await suggest(issue.word).catch(() => [])).slice(0, 3)
+      const found = (await correctionsFor(issue.word)).slice(0, 3)
       const text = found.length ? found.map(s => `**${s}**`).join(', ') : '_no suggestions_'
       return {
         range: new monaco.Range(issue.lineNumber, issue.startColumn, issue.lineNumber, issue.endColumn),
-        contents: [{ value: `Possibly misspelled — ${text}\n\nRight-click for Quick Fix.` }],
+        contents: [{ value: `Possibly misspelled — ${text}\n\nClick the word to correct it.` }],
       }
     },
   })
@@ -196,7 +208,7 @@ export function registerSpellCodeActions(): void {
       if (!issue) return { actions: [], dispose() {} }
 
       const wordRange = new monaco.Range(issue.lineNumber, issue.startColumn, issue.lineNumber, issue.endColumn)
-      const found = (await suggest(issue.word).catch(() => [])).slice(0, 5)
+      const found = await correctionsFor(issue.word)
       if (token.isCancellationRequested) return { actions: [], dispose() {} }
 
       const actions: monaco.languages.CodeAction[] = found.map(s => ({
@@ -227,10 +239,6 @@ export function registerSpellCodeActions(): void {
     },
   })
 
-  monaco.editor.registerCommand(ADD_TO_DICTIONARY_COMMAND, (_accessor, word: string) => {
-    controller.onAddToDictionary(word)
-  })
-  monaco.editor.registerCommand(IGNORE_WORD_COMMAND, (_accessor, word: string) => {
-    controller.onIgnoreWord(word)
-  })
+  monaco.editor.registerCommand(ADD_TO_DICTIONARY_COMMAND, (_accessor, word: string) => addToDictionary(word))
+  monaco.editor.registerCommand(IGNORE_WORD_COMMAND, (_accessor, word: string) => ignoreWord(word))
 }

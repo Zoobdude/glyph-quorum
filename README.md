@@ -42,7 +42,7 @@ Everything can be changed afterwards under **Admin centre** in the account menu.
 - **Sharing**: add people by email as *Editor* or *Viewer*, or turn on link sharing for anyone signed in. Changes to access apply immediately
 - **Live editing**: see every collaborator's cursor in real time
 - **Comments and Track Changes**: inline comments, and suggested edits that can be accepted or rejected
-- **Spell check**: in UK (the default), US, Australian or Canadian English, chosen per user in Account settings, with a dictionary for each document, shared by everyone who edits it (**Tools → Dictionary**)
+- **Spell check**: tap or click an underlined word to correct it or add it to the dictionary. In UK (the default), US, Australian or Canadian English, chosen per user in Account settings, with a dictionary for each document, shared by everyone who edits it (**Tools → Dictionary**)
 - **Admin centre**: manage users, create invite links, choose who can sign up, and review an activity log
 
 **Writing**
