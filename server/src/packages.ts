@@ -28,8 +28,8 @@ export function newest(index: unknown, typst: string | null): Map<string, string
   for (const entry of index as { name?: unknown; version?: unknown; compiler?: unknown }[]) {
     const version = parse(entry?.version)
     if (!version || typeof entry.name !== 'string') continue
-    // The oldest Typst the package works with.
-    const needs = parse(entry.compiler)
+    // The oldest Typst the package works with. Some leave out the last number ("0.13").
+    const needs = parse(entry.compiler) ?? parse(`${entry.compiler}.0`)
     if (own && needs && compare(needs, own) > 0) continue
     const best = found.get(entry.name)
     if (!best || compare(version, best) > 0) found.set(entry.name, version)
