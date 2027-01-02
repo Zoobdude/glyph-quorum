@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { api, ApiError, type Reference } from '../lib/api'
 import { ENTRY_TYPES, FIELD_LABELS, fieldsFor, findByLink, isLinkOrDoi, libraryChanged, suggestKey, today, uniqueKey } from '../lib/refs'
+import { readNames, separateNames } from '../lib/names'
 import { Modal, toast } from './ui'
 
 export type Draft = { id?: string; key: string; type: string; fields: Record<string, string> }
@@ -18,8 +19,22 @@ interface Props {
   onCite?: (ref: Reference, parenthetical: boolean) => void
 }
 
+const NAMES = ['author', 'editor']
 const PLACEHOLDERS: Record<string, string> = {
-  author: 'Smith, Jane and Doe, John', editor: 'Smith, Jane and Doe, John', date: '2021-03-15, 2021-03 or 2021', urldate: '2021-03-15',
+  author: 'Jane Smith, John Doe', editor: 'Jane Smith, John Doe', date: '2021-03-15, 2021-03 or 2021', urldate: '2021-03-15',
+}
+
+/** How a list of names was understood, surname first, so a mistake shows before it ends up in a bibliography. */
+function NamesRead({ id, names }: { id: string; names: string }) {
+  const list = readNames(names)
+  if (!list.length) return <div id={id} className="hint names-read">Separate names with commas. Put an organisation in {'{braces}'}.</div>
+  return (
+    <div id={id} className="hint names-read">
+      {list.length === 1 ? 'One name: ' : `${list.length} names: `}
+      {list.map((n, i) => <span key={i}>{n.last}{n.first && `, ${n.first}`}</span>)}
+      {list.length === 1 && list[0].first && <> If this is an organisation, put it in {'{braces}'}.</>}
+    </div>
+  )
 }
 
 /** Add a reference (by hand, or from a link or DOI) or edit one. */
@@ -28,6 +43,8 @@ export function ReferenceForm({ draft, library, lookup: initialLookup, onClose, 
   const [key, setKey] = useState(draft.key)
   const [fields, setFields] = useState(draft.fields)
   const [keyTouched, setKeyTouched] = useState(!!draft.key)
+  /** Names typed in this form. Those from elsewhere are already in BibTeX's format, where commas can mean something else. */
+  const [typed, setTyped] = useState<string[]>([])
   const [query, setQuery] = useState(initialLookup ?? '')
   const [looking, setLooking] = useState(!!initialLookup)
   const [saving, setSaving] = useState(false)
@@ -38,8 +55,11 @@ export function ReferenceForm({ draft, library, lookup: initialLookup, onClose, 
   const standard = fieldsFor(type).map(f => (f === 'date' && fields.year !== undefined && !fields.date ? 'year' : f))
   // Fields that came from an import but are not part of this type's form are kept and shown below.
   const extra = Object.keys(fields).filter(f => !standard.includes(f))
-  const set = (name: string, value: string) => setFields(f => ({ ...f, [name]: value }))
-  const shownKey = keyTouched ? key : uniqueKey(suggestKey(fields), library)
+  const set = (name: string, value: string) => { setFields(f => ({ ...f, [name]: value })); if (NAMES.includes(name)) setTyped(t => (t.includes(name) ? t : [...t, name])) }
+  const names = (name: string) => separateNames(fields[name] ?? '', typed.includes(name))
+  /** The fields as they are saved, with "and" between names. */
+  const entered = { ...fields, ...Object.fromEntries(NAMES.filter(n => fields[n]).map(n => [n, names(n)])) }
+  const shownKey = keyTouched ? key : uniqueKey(suggestKey(entered), library)
 
   const lookupRun = useRef(0)
   const filledByLookup = useRef(false)
@@ -53,6 +73,7 @@ export function ReferenceForm({ draft, library, lookup: initialLookup, onClose, 
       if (run !== lookupRun.current) return
       const { entry } = found
       setType(ENTRY_TYPES.some(t => t.id === entry.type) ? entry.type : 'misc')
+      setTyped([])
       setFields(entry.type === 'online' ? { ...entry.fields, urldate: today() } : entry.fields)
       setNotes(found.notes)
       filledByLookup.current = true
@@ -78,7 +99,7 @@ export function ReferenceForm({ draft, library, lookup: initialLookup, onClose, 
     setError('')
     setSaving(true)
     try {
-      const body = { key: shownKey, type, fields }
+      const body = { key: shownKey, type, fields: entered }
       const { ref } = draft.id
         ? await api<{ ref: Reference }>(`/refs/${draft.id}`, { method: 'PUT', body })
         : await api<{ ref: Reference }>('/refs', { body })
@@ -137,7 +158,9 @@ export function ReferenceForm({ draft, library, lookup: initialLookup, onClose, 
           {[...standard, ...extra].map(name => (
             <div key={name} className="field" style={name === 'title' || name === 'author' ? { gridColumn: '1 / -1' } : undefined}>
               <label className="label" htmlFor={`rf-${name}`}>{FIELD_LABELS[name] ?? name}</label>
-              <input id={`rf-${name}`} className="input" value={fields[name] ?? ''} onChange={e => set(name, e.target.value)} placeholder={PLACEHOLDERS[name]} />
+              <input id={`rf-${name}`} className="input" value={fields[name] ?? ''} onChange={e => set(name, e.target.value)} placeholder={PLACEHOLDERS[name]}
+                aria-describedby={NAMES.includes(name) ? `rf-${name}-read` : undefined} />
+              {NAMES.includes(name) && <NamesRead id={`rf-${name}-read`} names={names(name)} />}
             </div>
           ))}
         </div>

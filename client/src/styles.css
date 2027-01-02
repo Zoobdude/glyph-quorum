@@ -559,6 +559,8 @@ a.btn:hover { text-decoration: none; }
 .card + .card { margin-top: 16px; }
 .card h2 { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
 .card .hint, .hint { font-size: 13px; color: var(--subtext); }
+.names-read { margin-top: 5px; font-size: 12px; overflow-wrap: anywhere; }
+.names-read span + span::before { content: ' · '; }
 .row { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
 .row .field { margin-bottom: 0; }
 .choice { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); cursor: pointer; transition: border-color .12s, background .12s; }

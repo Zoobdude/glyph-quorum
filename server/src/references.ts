@@ -1,5 +1,6 @@
 import { db, newId, now, ms } from './db.js'
 import { formatBibtex, type BibEntry } from './bibtex.js'
+import { separateNames } from './names.js'
 
 export interface Reference {
   id: string
@@ -13,7 +14,14 @@ export const MAX_REFS = 10_000
 
 type Row = { id: string; citeKey: string; type: string; fields: string; updatedAt: bigint }
 const SELECT = { id: true, citeKey: true, type: true, fields: true, updatedAt: true } as const
-const hydrate = (r: Row): Reference => ({ id: r.id, key: r.citeKey, type: r.type, fields: JSON.parse(r.fields), updatedAt: ms(r.updatedAt) })
+const hydrate = (r: Row): Reference => ({ id: r.id, key: r.citeKey, type: r.type, fields: readFields(r.fields), updatedAt: ms(r.updatedAt) })
+
+/** Stored fields, with the names told apart in those saved before the form did that. */
+function readFields(json: string): Record<string, string> {
+  const fields = JSON.parse(json) as Record<string, string>
+  for (const name of ['author', 'editor']) if (fields[name]?.includes(',') || fields[name]?.includes(';')) fields[name] = separateNames(fields[name], false)
+  return fields
+}
 
 /**
  * Bumped on every library change. Compile results depend on library contents,
@@ -120,6 +128,6 @@ export async function resolveCitations(docId: string, keys: Iterable<string>): P
   }
   return wanted.flatMap(key => {
     const r = best.get(key)
-    return r ? [{ key: r.citeKey, type: r.type, fields: JSON.parse(r.fields) as Record<string, string> }] : []
+    return r ? [{ key: r.citeKey, type: r.type, fields: readFields(r.fields) }] : []
   })
 }
