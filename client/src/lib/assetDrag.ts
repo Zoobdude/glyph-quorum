@@ -25,7 +25,8 @@ export function insertImages(ed: MonacoEditor.IStandaloneCodeEditor, range: IRan
   ed.pushUndoStop()
   ed.executeEdits('insert-images', [{ range, text, forceMoveMarkers: true }])
   ed.pushUndoStop()
-  ed.setPosition({ lineNumber: range.startLineNumber + caption.length - 1, column: caption[caption.length - 1].length + 1 })
+  // Named, as the preview does not follow the cursor when it is merely put somewhere ('api').
+  ed.setPosition({ lineNumber: range.startLineNumber + caption.length - 1, column: caption[caption.length - 1].length + 1 }, 'insert-images')
   ed.revealPositionInCenterIfOutsideViewport(ed.getPosition()!)
   ed.focus()
 }
