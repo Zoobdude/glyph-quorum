@@ -2,7 +2,7 @@ import { Router } from 'express'
 import {
   requireUser, startSession, endSession, endOtherSessions,
   findUserByEmail, createUser, verifyPassword, fakeVerify, saveProfile, checkUserPassword, changePassword,
-  USER_COLORS, listTokens, createToken, revokeToken,
+  USER_COLORS, SPELL_LANGUAGES, listTokens, createToken, revokeToken,
 } from '../auth.js'
 import { h, str, HttpError, rateLimit, allow } from '../security.js'
 import { getSettings, setupRequired } from '../settings.js'
@@ -92,6 +92,10 @@ router.patch('/auth/me', requireUser, h(async (req, res) => {
   if (req.body.color !== undefined) {
     if (!USER_COLORS.includes(req.body.color)) throw new HttpError(400, 'Unknown colour')
     user.color = req.body.color
+  }
+  if (req.body.spellLanguage !== undefined) {
+    if (!SPELL_LANGUAGES.includes(req.body.spellLanguage)) throw new HttpError(400, 'Unknown spelling language')
+    user.spellLanguage = req.body.spellLanguage
   }
   await saveProfile(user)
   res.json({ user: publicUser(user) })

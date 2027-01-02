@@ -3,6 +3,8 @@ import type { Dialect, Tx } from '../db.js'
 import { init } from './0001_init.js'
 import { accessTokens } from './0002_access_tokens.js'
 import { draftsTemplates } from './0003_drafts_templates.js'
+import { versionHistory } from './0004_version_history.js'
+import { spellLanguage } from './0005_spell_language.js'
 
 /**
  * One schema change. Each database gets its own steps, because their DDL differs.
@@ -17,7 +19,7 @@ export interface Migration {
 export type Step = string | ((tx: Tx) => Promise<void>)
 
 /** In order. Never edit a migration that has shipped; add a new one. */
-const MIGRATIONS: Migration[] = [init, accessTokens, draftsTemplates]
+const MIGRATIONS: Migration[] = [init, accessTokens, draftsTemplates, versionHistory, spellLanguage]
 
 /**
  * Apply every migration this database has not seen, each in its own transaction.

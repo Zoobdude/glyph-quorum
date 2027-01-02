@@ -5,6 +5,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { APP_NAME, APP_TAGLINE } from './lib/brand'
 import { Logo } from './components/Logo'
 import { AiAccess } from './components/AiAccess'
+import { SPELL_LANGUAGES } from './lib/spellLanguages'
 import { Avatar, Icon, MenuButton, MenuItem, Modal, toast, toastError } from './components/ui'
 
 interface ServerInfo {
@@ -199,6 +200,7 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
   const user = useUser()
   const [name, setName] = useState(user.name)
   const [color, setColor] = useState(user.color)
+  const [spellLanguage, setSpellLanguage] = useState(user.spellLanguage)
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [pwError, setPwError] = useState('')
@@ -207,9 +209,9 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault()
     try {
-      const { user: updated } = await api<{ user: User }>('/auth/me', { method: 'PATCH', body: { name, color } })
+      const { user: updated } = await api<{ user: User }>('/auth/me', { method: 'PATCH', body: { name, color, spellLanguage } })
       setUser(updated)
-      toast('Profile saved')
+      toast('Settings saved')
     } catch (err) { toastError(err) }
   }
 
@@ -242,7 +244,14 @@ function AccountDialog({ onClose }: { onClose: () => void }) {
             ))}
           </div>
         </div>
-        <button className="btn btn-primary" disabled={!name.trim() || (name === user.name && color === user.color)}>Save profile</button>
+        <div className="field">
+          <label className="label" htmlFor="acc-spelling">Spelling language</label>
+          <select id="acc-spelling" className="select" value={spellLanguage} onChange={e => setSpellLanguage(e.target.value)}>
+            {SPELL_LANGUAGES.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
+          </select>
+          <p className="hint" style={{ marginTop: 6 }}>Used by spell check in every document you open.</p>
+        </div>
+        <button className="btn btn-primary" disabled={!name.trim() || (name === user.name && color === user.color && spellLanguage === user.spellLanguage)}>Save</button>
       </form>
 
       <div className="menu-sep" style={{ margin: '22px 0 18px' }} />

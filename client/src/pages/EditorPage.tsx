@@ -115,7 +115,11 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   const [viewMode, setViewMode] = useState<ViewMode>(() => (window.innerWidth < 900 ? 'editor' : 'split'))
   const [fontSize, setFontSize] = useState(14)
   const [sidebarOpen, setSidebarOpen] = useSidebarOpen()
-  const [dialog, setDialog] = useState<'share' | 'history' | 'trash' | 'cite' | 'template' | null>(null)
+  const [dialog, setDialog] = useState<'share' | 'trash' | 'cite' | 'template' | null>(null)
+  /** The document as it was when its version history was opened, while that is showing. */
+  const [history, setHistory] = useState<string | null>(null)
+  const openHistory = useCallback(() => setHistory(editorRef.current?.getValue() ?? ''), [])
+  const closeHistory = useCallback(() => { setHistory(null); setTimeout(() => editorRef.current?.focus(), 0) }, [])
   // Wait for the first sync before compiling, so an empty placeholder is never rendered.
   const { pdfBytes, error, isCompiling, recompile, locate, fetchPlacements, isShown } = useCompiler(content, doc.id, collab.citationStyle, collab.useLibrary, collab.synced)
   const [followCursor, setFollowCursor] = usePreviewFollowSetting()
@@ -257,7 +261,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   // Files dropped anywhere else on the page (preview, toolbar, sidebar outside the Files drop zone)
   // go in at the cursor, rather than the browser navigating away to open them.
   const dropFilesRef = useRef(dropFiles)
-  dropFilesRef.current = dropFiles
+  dropFilesRef.current = history === null ? dropFiles : async () => {}
   useEffect(() => {
     const isFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
     const over = (e: DragEvent) => {
@@ -354,7 +358,9 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div style={{ position: 'relative', height: '100%' }}>
+    {/* Kept as it is under the version history, but out of reach. */}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }} inert={history !== null}>
       <Toolbar
         doc={doc}
         title={title}
@@ -371,7 +377,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
         onDownloadTyp={() => download(editorRef.current?.getValue() ?? content, `${fileBase(title)}.typ`, 'text/plain')}
         onDownloadPdf={() => { if (pdfBytes) download(pdfBytes as BlobPart, `${fileBase(title)}.pdf`, 'application/pdf') }}
         onShare={() => setDialog('share')}
-        onHistory={() => setDialog('history')}
+        onHistory={canEdit ? openHistory : undefined}
         onCopy={makeCopy}
         onSaveTemplate={() => setDialog('template')}
         onTrash={() => setDialog('trash')}
@@ -413,6 +419,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
             comments={collab.comments}
             changes={collab.changes}
             spellCheckEnabled={collab.spellCheckEnabled && canEdit}
+            spellLanguage={user.spellLanguage}
             dictionary={collab.dictionary}
             onAddToDictionary={collab.addToDictionary}
             readOnly={!canEdit}
@@ -454,6 +461,7 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
           useLibrary={collab.useLibrary}
           onUseLibraryChange={collab.setUseLibrary}
           onCite={openCite}
+          onHistory={canEdit ? openHistory : undefined}
           content={content}
           open={sidebarOpen}
           onClose={closeSidebar}
@@ -471,7 +479,6 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
           onSubmit={savePasted} onClose={closePasted} />
       )}
       {dialog === 'cite' && <CitePicker initialQuery={citeQuery} onClose={() => setDialog(null)} onInsert={insertText} />}
-      {dialog === 'history' && <VersionHistory docId={doc.id} canRestore={canEdit} onClose={() => setDialog(null)} />}
       {dialog === 'template' && (
         <Prompt title="Save as template" label="Template name" initial={title} action="Save" onClose={() => setDialog(null)} onSubmit={saveAsTemplate} />
       )}
@@ -479,6 +486,8 @@ function EditorView({ doc, setDoc, onDisconnected }: { doc: DocMeta; setDoc: (d:
         <Confirm title="Move to trash?" action="Move to trash" danger onClose={() => setDialog(null)} onConfirm={moveToTrash}
           message={<>“{title}” will be moved to the trash and collaborators will lose access. You can restore it from the trash at any time.</>} />
       )}
+    </div>
+    {history !== null && <VersionHistory docId={doc.id} now={{ content: history, citationStyle: collab.citationStyle, useLibrary: collab.useLibrary }} onClose={closeHistory} />}
     </div>
   )
 }

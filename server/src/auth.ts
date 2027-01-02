@@ -10,6 +10,7 @@ export interface User {
   name: string
   color: string
   role: 'admin' | 'user'
+  spellLanguage: string
 }
 
 declare module 'express-serve-static-core' {
@@ -20,6 +21,8 @@ declare module 'express-serve-static-core' {
 }
 
 export const USER_COLORS = ['#2563eb', '#16a34a', '#dc2626', '#ea580c', '#7c3aed', '#0891b2', '#be185d', '#4d7c0f']
+/** Each has a dictionary in the client's public/dict. */
+export const SPELL_LANGUAGES = ['en-GB', 'en-US', 'en-AU', 'en-CA']
 
 // ── Password hashing (scrypt, per-password random salt) ──────────────────────
 
@@ -137,9 +140,9 @@ function readCookie(header: string | undefined, name: string): string | null {
 
 interface SessionLookup { user: User; hash: string; expiresAt: number; token: string }
 
-const USER_FIELDS = { id: true, email: true, name: true, color: true, role: true } as const
-const toUser = (u: { id: string; email: string; name: string; color: string; role: string }): User =>
-  ({ id: u.id, email: u.email, name: u.name, color: u.color, role: u.role as User['role'] })
+const USER_FIELDS = { id: true, email: true, name: true, color: true, role: true, spellLanguage: true } as const
+const toUser = (u: { id: string; email: string; name: string; color: string; role: string; spellLanguage: string }): User =>
+  ({ id: u.id, email: u.email, name: u.name, color: u.color, role: u.role as User['role'], spellLanguage: u.spellLanguage })
 
 async function lookupSession(cookieHeader: string | undefined): Promise<SessionLookup | null> {
   const token = readCookie(cookieHeader, SESSION_COOKIE)
@@ -197,7 +200,7 @@ export async function findUserByEmail(email: string): Promise<UserWithSecret | u
  * precondition (e.g. "no accounts exist yet") cannot be raced by a concurrent request.
  */
 export async function createUser(email: string, name: string, password: string, role: User['role'] = 'user', guard?: (tx: Tx) => Promise<void>): Promise<User> {
-  const user: User = { id: newId(), email: email.toLowerCase(), name, role, color: USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)] }
+  const user: User = { id: newId(), email: email.toLowerCase(), name, role, color: USER_COLORS[Math.floor(Math.random() * USER_COLORS.length)], spellLanguage: SPELL_LANGUAGES[0] }
   const passwordHash = await hashPassword(password)
   try {
     await db.$transaction(async tx => {
@@ -212,7 +215,7 @@ export async function createUser(email: string, name: string, password: string, 
 }
 
 export async function saveProfile(user: User): Promise<void> {
-  await db.user.update({ where: { id: user.id }, data: { name: user.name, color: user.color } })
+  await db.user.update({ where: { id: user.id }, data: { name: user.name, color: user.color, spellLanguage: user.spellLanguage } })
 }
 
 export async function checkUserPassword(userId: string, password: string): Promise<boolean> {

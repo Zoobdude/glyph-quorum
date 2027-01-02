@@ -34,12 +34,14 @@ interface Props {
   useLibrary: boolean
   onUseLibraryChange: (on: boolean) => void
   onCite: () => void
+  /** Left out for those who may not see it. */
+  onHistory?: () => void
   content: string
   open: boolean
   onClose: () => void
 }
 
-export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, users, ownName, ownColor, docId, editorRef, onAddComment, onResolveComment, onAcceptChange, onRejectChange, citationStyle, onCitationStyleChange, canEdit, assetStore, onAssetsChanged, useLibrary, onUseLibraryChange, onCite, content, open, onClose }: Props) {
+export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, users, ownName, ownColor, docId, editorRef, onAddComment, onResolveComment, onAcceptChange, onRejectChange, citationStyle, onCitationStyleChange, canEdit, assetStore, onAssetsChanged, useLibrary, onUseLibraryChange, onCite, onHistory, content, open, onClose }: Props) {
   const [tab, setTab] = useState<Tab>('comments')
   const [draft, setDraft] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -230,13 +232,16 @@ export const Sidebar = memo(function Sidebar({ comments, changes, trackChanges, 
         )}
 
         {tab === 'changes' && (
-          <ChangesList
-            changes={changes}
-            trackChanges={trackChanges}
-            onAccept={onAcceptChange}
-            onReject={onRejectChange}
-            onNavigate={navigateToChange}
-          />
+          <>
+            {onHistory && <button className="btn btn-block" style={{ flexShrink: 0 }} onClick={onHistory}><Icon name="history" size={15} />Version history</button>}
+            <ChangesList
+              changes={changes}
+              trackChanges={trackChanges}
+              onAccept={onAcceptChange}
+              onReject={onRejectChange}
+              onNavigate={navigateToChange}
+            />
+          </>
         )}
 
         {tab === 'refs' && (

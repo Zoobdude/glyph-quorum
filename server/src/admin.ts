@@ -18,7 +18,7 @@ export function temporaryPassword(): string {
 
 // ── Users ────────────────────────────────────────────────────────────────────
 
-export interface AdminUserRow extends User {
+export interface AdminUserRow extends Omit<User, 'spellLanguage'> {
   createdAt: number
   lastLoginAt: number | null
   disabledAt: number | null
@@ -26,7 +26,7 @@ export interface AdminUserRow extends User {
   storage: number
 }
 
-export type UserRecord = User & { disabledAt: number | null }
+export type UserRecord = Omit<User, 'spellLanguage'> & { disabledAt: number | null }
 
 export async function getUser(id: string): Promise<UserRecord | undefined> {
   const u = await db.user.findUnique({ where: { id }, select: { id: true, email: true, name: true, color: true, role: true, disabledAt: true } })

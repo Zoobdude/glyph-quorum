@@ -31,6 +31,8 @@ model User {
   createdAt    BigInt  @map("created_at")
   disabledAt   BigInt? @map("disabled_at")
   lastLoginAt  BigInt? @map("last_login_at")
+  /// One of SPELL_LANGUAGES in src/auth.ts.
+  spellLanguage String @default("en-GB") @map("spell_language")
 
   sessions    Session[]
   documents   Document[]
@@ -136,12 +138,24 @@ model DocUser {
 }
 
 model DocVersion {
-  id        Int      @id @default(autoincrement())
-  docId     String   @map("doc_id")
-  createdAt BigInt   @map("created_at")
-  author    String
-  content   String
-  document  Document @relation(fields: [docId], references: [id], onDelete: Cascade)
+  id            Int      @id @default(autoincrement())
+  docId         String   @map("doc_id")
+  /// The last change in it.
+  createdAt     BigInt   @map("created_at")
+  /// When its stretch of editing began. Null for versions saved before there were stretches.
+  startedAt     BigInt?  @map("started_at")
+  /// The names of `authors`, for reading by people.
+  author        String
+  /// JSON: [{ name, color, agent? }]
+  authors       String?
+  name          String?
+  content       String
+  size          Int      @default(0)
+  citationStyle String?  @map("citation_style")
+  useLibrary    Boolean? @map("use_library")
+  /// The createdAt of the version this one brought back.
+  restoredFrom  BigInt?  @map("restored_from")
+  document      Document @relation(fields: [docId], references: [id], onDelete: Cascade)
 
   @@index([docId, createdAt], map: "doc_versions_doc")
   @@map("doc_versions")

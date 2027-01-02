@@ -16,6 +16,8 @@ export interface SpellIssue {
 // ── Worker client ──────────────────────────────────────────────────────────
 
 let worker: Worker | null = null
+/** One of SPELL_LANGUAGES. */
+let language = 'en-GB'
 let nextId = 1
 const waiting = new Map<number, { resolve: (words: string[]) => void; reject: (e: Error) => void }>()
 
@@ -39,7 +41,7 @@ function ask(req: { type: 'check'; words: string[] } | { type: 'suggest'; word: 
   const id = nextId++
   return new Promise((resolve, reject) => {
     waiting.set(id, { resolve, reject })
-    worker!.postMessage({ id, ...req } satisfies SpellRequest)
+    worker!.postMessage({ id, language, ...req } satisfies SpellRequest)
   })
 }
 
@@ -47,11 +49,20 @@ function ask(req: { type: 'check'; words: string[] } | { type: 'suggest'; word: 
 const verdicts = new Map<string, boolean>()
 const suggestions = new Map<string, Promise<string[]>>()
 
+/** Check against another dictionary from now on. */
+export function setSpellLanguage(next: string): void {
+  if (next === language) return
+  language = next
+  verdicts.clear()
+  suggestions.clear()
+}
+
 function suggest(word: string): Promise<string[]> {
   let found = suggestions.get(word)
   if (!found) {
     found = ask({ type: 'suggest', word })
-    found.catch(() => suggestions.delete(word))
+    const mine = found
+    mine.catch(() => { if (suggestions.get(word) === mine) suggestions.delete(word) })
     suggestions.set(word, found)
   }
   return found
@@ -118,7 +129,9 @@ export async function findSpellIssues(text: string, extraDictionary: Set<string>
   const words = proseWords(text)
   const unknown = new Set(words.map(w => w.word).filter(w => !verdicts.has(w)))
   if (unknown.size) {
+    const asked = language
     const wrong = new Set(await ask({ type: 'check', words: [...unknown] }))
+    if (asked !== language) return findSpellIssues(text, extraDictionary)
     for (const w of unknown) verdicts.set(w, !wrong.has(w))
   }
   return words.filter(w => !verdicts.get(w.word) && !extraDictionary.has(w.word.toLowerCase()))

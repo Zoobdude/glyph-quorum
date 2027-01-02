@@ -12,7 +12,7 @@ export const me = (req: Request): User => req.user!
 /** Rate-limit key for per-user limits. */
 export const byUser = (req: Request): string => req.user!.id
 
-export const publicUser = (u: User) => ({ id: u.id, email: u.email, name: u.name, color: u.color, role: u.role })
+export const publicUser = (u: User) => ({ id: u.id, email: u.email, name: u.name, color: u.color, role: u.role, spellLanguage: u.spellLanguage })
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
